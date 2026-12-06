@@ -9,4 +9,10 @@ if(ROME_BUILD_PYTHON AND Python_EXECUTABLE)
              COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_import.py")
     set_tests_properties(python_import PROPERTIES
         ENVIRONMENT "PYTHONPATH=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+
+    # Pure-Python; builds no window. Covers the camera modes and no-jump switching.
+    add_test(NAME python_camera
+             COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_camera.py")
+    set_tests_properties(python_camera PROPERTIES
+        ENVIRONMENT "PYTHONPATH=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 endif()

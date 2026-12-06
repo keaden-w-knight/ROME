@@ -179,7 +179,7 @@ The current API is deliberately small; the pieces below are what turn it into
 the library described at the top.
 
 - [ ] Vertex and index buffers via VMA, with zero-copy numpy interop
-- [ ] Camera: perspective/orthographic, orbit and fly controls
+- [x] Camera modes: fixed, controllable (fly/collide), follow, orbit, glide — with no-jump switching
 - [ ] Transforms and a scene graph
 - [ ] Depth buffer and depth testing
 - [ ] Mesh primitives (cube, sphere, plane, grid) and glTF loading

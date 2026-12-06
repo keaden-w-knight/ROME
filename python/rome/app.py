@@ -106,7 +106,12 @@ class App:
         self.events.emit(Event("update", app=self, input=inp, dt=self.dt))
 
     def draw(self) -> None:
-        """Render the current scene from the current camera."""
+        """Render the current scene from the current camera. The camera's mode is
+        advanced first (``camera.update``), so follow/orbit/glide/controllable modes
+        reflect this frame's movement and input before anything is drawn."""
+        update = getattr(self.camera, "update", None)
+        if callable(update):
+            update(self)
         self._backend.render(self.scene, self.camera, self.hud)
 
     def render_image(self, width: int = 1280, height: int = 720) -> bytes:
