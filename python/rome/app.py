@@ -14,6 +14,7 @@ Two loop styles, mirroring pygame and a scene library:
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Callable
 
@@ -58,6 +59,14 @@ class App:
         self._hover = None
         self._press_node: dict = {}
         self._pick_cache: dict = {}
+        # First-person interaction: with the cursor captured for mouse-look there
+        # is no pointer, so picking casts along the camera's view vector (the
+        # crosshair). `look_pick_range` is the reach — only something within it
+        # fires; set it smaller for an arm's-length interaction. Set `look_pick`
+        # False to switch view-vector picking off entirely.
+        self._mouse_look = False
+        self.look_pick = True
+        self.look_pick_range: float = math.inf
 
     @property
     def running(self) -> bool:
@@ -74,7 +83,9 @@ class App:
 
     def set_mouse_look(self, enabled: bool = True) -> None:
         """Capture the cursor for mouse-look (GPU backends). The ASCII backend
-        ignores it — terminals can't do relative mouse motion."""
+        ignores it — terminals can't do relative mouse motion. While captured,
+        picking follows the view vector (see ``look_pick`` / ``look_pick_range``)."""
+        self._mouse_look = enabled
         self._backend.set_mouse_look(enabled)
 
     def info(self) -> str:
@@ -120,23 +131,30 @@ class App:
         self.events.emit(ev)
 
     def _dispatch_mouse(self) -> None:
-        """Pick the node under the cursor and fire hover (enter/leave/over) and
-        button (down/up/click) events. A no-op without a pointer — the terminal, or
-        while mouse-look has the cursor captured — except to end a stale hover."""
-        from .picking import pick
+        """Pick the interactive node being pointed at and fire hover (enter/leave/
+        over) and button (down/up/click) events. The cursor drives it when there is
+        a pointer; in first person — mouse-look captured, no pointer — picking
+        follows the camera's view vector (the crosshair) within ``look_pick_range``,
+        unless ``look_pick`` is off, in which case it only ends a stale hover."""
+        from .picking import pick, pick_along_view
 
         inp = self.input
         if inp.mouse_nx is None:
-            if self._hover is not None:
-                self._emit_mouse("mouse_leave", self._hover, inp)
-                self._hover = None
-            return
-        size = self._backend.framebuffer_size()
-        if not size or size[0] <= 0 or size[1] <= 0:
-            return
-        aspect = size[0] / size[1]
-        node, _t = pick(self.scene, self.camera, inp.mouse_nx, inp.mouse_ny, aspect,
-                        self._pick_cache)
+            # First person: interact with whatever the camera is looking at.
+            if not (self._mouse_look and self.look_pick):
+                if self._hover is not None:
+                    self._emit_mouse("mouse_leave", self._hover, inp)
+                    self._hover = None
+                return
+            node, _t = pick_along_view(self.scene, self.camera, self.look_pick_range,
+                                       self._pick_cache)
+        else:
+            size = self._backend.framebuffer_size()
+            if not size or size[0] <= 0 or size[1] <= 0:
+                return
+            aspect = size[0] / size[1]
+            node, _t = pick(self.scene, self.camera, inp.mouse_nx, inp.mouse_ny, aspect,
+                            self._pick_cache)
 
         if node is not self._hover:
             if self._hover is not None:

@@ -4,6 +4,10 @@ A ray is cast from the camera through the pixel the cursor is over, and tested
 against each interactive node's bound — the same sphere/AABB ``rome.physics`` uses
 for collision, chosen per node by ``collision_shape``. The nearest hit wins.
 
+In first person the cursor is captured for mouse-look, so there is no pointer to
+cast through; ``pick_along_view`` instead casts down the camera's forward vector
+(the crosshair) within an adjustable reach, so you interact with what you look at.
+
 This is backend-agnostic maths; the App feeds it the camera, the cursor (normal-
 ised 0..1 across the window) and the viewport aspect, and dispatches the hover /
 click events. See ``rome.events`` for the event list.
@@ -107,19 +111,41 @@ def pickable(node) -> bool:
     return node.interactive or node.events.handles(*MOUSE_NODE_EVENTS)
 
 
-def pick(scene, camera, nx: float, ny: float, aspect: float, cache: dict | None = None):
-    """The nearest interactive node under the cursor and its distance, or
-    ``(None, None)``. ``cache`` holds per-mesh local bounds across frames (the App
-    reuses one); pass your own to avoid recomputing bounds every call."""
-    if cache is None:
-        cache = {}
-    origin, direction = ray_from_camera(camera, nx, ny, aspect)
+def _nearest(scene, origin: Vec3, direction: Vec3, cache: dict, max_distance: float):
+    """The nearest interactive node a ray hits, within ``max_distance``, and its
+    distance — or ``(None, None)``. Shared by cursor and view-vector picking."""
     best_node, best_t = None, math.inf
     for node in scene.nodes:
         if not pickable(node):
             continue
         bound = world_bounds(node, _mesh_local_bounds(node.mesh, cache))
         t = ray_hit(origin, direction, bound)
-        if t is not None and t < best_t:
+        if t is not None and t <= max_distance and t < best_t:
             best_node, best_t = node, t
     return (best_node, best_t) if best_node is not None else (None, None)
+
+
+def pick(scene, camera, nx: float, ny: float, aspect: float, cache: dict | None = None,
+         max_distance: float = math.inf):
+    """The nearest interactive node under the cursor and its distance, or
+    ``(None, None)``. ``cache`` holds per-mesh local bounds across frames (the App
+    reuses one); pass your own to avoid recomputing bounds every call.
+    ``max_distance`` caps how far along the ray a hit counts."""
+    if cache is None:
+        cache = {}
+    origin, direction = ray_from_camera(camera, nx, ny, aspect)
+    return _nearest(scene, origin, direction, cache, max_distance)
+
+
+def pick_along_view(scene, camera, max_distance: float = math.inf, cache: dict | None = None):
+    """The nearest interactive node along the camera's **view vector** — a ray from
+    the eye straight down ``camera.forward()`` (the screen centre / crosshair), or
+    ``(None, None)``. For first-person interaction, where the cursor is captured for
+    mouse-look and there is no pointer to cast through: you interact with whatever
+    you are looking at. ``max_distance`` is the reach — only something within it
+    fires. Needs no viewport aspect (the centre ray is exactly the view vector)."""
+    if cache is None:
+        cache = {}
+    origin = tuple(camera.position)
+    direction = _norm(_sub(camera.target, camera.position))
+    return _nearest(scene, origin, direction, cache, max_distance)

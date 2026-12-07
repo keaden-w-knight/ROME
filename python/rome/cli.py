@@ -74,11 +74,16 @@ def main() -> None:
         height=cfg["window"]["height"],
         title=cfg["game"]["title"],
     )
+    # First-person interaction: with the cursor captured, picking follows the
+    # crosshair (camera view vector). This is how far it reaches — look at the
+    # clickable cube from within this distance and it still hovers / clicks.
+    app.look_pick_range = cam.get("look_reach", 6.0)
 
     def apply_mode(name: str, blend: float = 0.6) -> None:
         first = name == "first"
-        # First-person captures the cursor to aim (so mouse picking — the clickable
-        # cube — is off); the other modes leave it free to click.
+        # First-person captures the cursor to aim. Picking then follows the
+        # crosshair (the view vector) instead of the pointer, so the clickable cube
+        # still hovers and clicks when you look at it (see app.look_pick_range).
         app.set_mouse_look(first)
         player.node.visible = not first  # don't render your own head in first person
         if name == "follow":
@@ -92,7 +97,8 @@ def main() -> None:
                                        look_speed=p["sensitivity"], blend=0.4)
 
     title = cfg["game"]["title"]
-    print(f"{title} — {app.info()}   (WASD move, Q/E turn view, C camera, click the cube)")
+    print(f"{title} — {app.info()}   (WASD move, Q/E turn view, C camera, "
+          f"click the cube — look at it in first person)")
 
     # Refresh an FPS readout in the title a couple of times a second.
     stats = {"time": 0.0, "frames": 0}
@@ -166,9 +172,10 @@ def build_scene(root: Path, cfg: dict) -> rome.Scene:
               color=(0.5, 0.8, 0.5), collision=True, solid=True, static_body=True)
 
     # A clickable cube. `interactive=True` opts it into mouse picking, so ROME
-    # casts a ray from the camera through the cursor and fires events on it. Hover
-    # highlights it; a click toggles it on/off. (GPU backend, cursor free — that is
-    # why main.py leaves mouse-look off. See docs/EVENTS.md and docs/CAMERA.md.)
+    # casts a ray from the camera and fires events on it. Hover highlights it; a
+    # click toggles it on/off. The ray goes through the cursor in follow/orbit, and
+    # down the crosshair (view vector) in first person — so looking at the cube
+    # within reach works too. (GPU backend. See docs/EVENTS.md and docs/CAMERA.md.)
     idle, hover, on = (0.55, 0.55, 0.60), (1.0, 0.85, 0.30), (0.30, 0.85, 0.45)
     button = scene.add(rome.Mesh.cube(), position=(4.0, 1.0, 1.0), scale=0.8,
                        color=idle, interactive=True, name="button")
@@ -293,10 +300,12 @@ radius = 0.4
 # How the camera watches the player; main.py cycles follow/orbit/first with C.
 # follow_offset is where the follow camera sits relative to the player;
 # orbit_distance is how far the orbit view sits; turn_speed is the Q/E view-rotation
-# rate (radians/second) in orbit mode.
+# rate (radians/second) in orbit mode; look_reach is how far the first-person
+# crosshair picks (interact with what you look at, within this many units).
 follow_offset = [0.0, 3.0, -7.0]
 orbit_distance = 8.0
 turn_speed = 2.0
+look_reach = 6.0
 """
 
 _README = """\
@@ -316,7 +325,7 @@ python main.py
 | **Q / E** | rotate the view (orbit mode; and first-person, with the mouse) |
 | **mouse** | look (first-person) |
 | **C** | change camera: follow → orbit → first-person |
-| **click the cube** | toggle it (GPU backend; follow / orbit — cursor free) |
+| **click the cube** | toggle it (GPU backend; aim with the cursor, or the crosshair in first person) |
 | **Esc** | quit |
 
 ## Project layout
@@ -560,22 +569,29 @@ every node it overlaps this frame. Same lambda / optional-`this` shape as above.
 
 ## Mouse interaction (hover / click)
 
-GPU backend, when the cursor is free (not captured for mouse-look). Mark a node
-`interactive=True` (or just give it one of these listeners) and ROME casts a ray
-from the camera through the cursor each frame, firing on the node under it. The
-app fires the same button/hover events too, with `node` set (or `None` for empty
-space), for a single global handler.
+GPU backend. Mark a node `interactive=True` (or just give it one of these
+listeners) and ROME casts a ray from the camera each frame, firing on the node it
+hits. The app fires the same button/hover events too, with `node` set (or `None`
+for empty space), for a single global handler.
 
-| Type          | Fired when                              | Fields                 |
-|---------------|-----------------------------------------|------------------------|
-| `mouse_enter` | the cursor moves onto a node            | `node`, `x`, `y`       |
-| `mouse_leave` | the cursor moves off a node             | `node`, `x`, `y`       |
-| `mouse_over`  | every frame the cursor is over a node   | `node`, `x`, `y`       |
-| `mouse_down`  | a button goes down over a node          | `node`, `button`       |
-| `mouse_up`    | a button is released over a node        | `node`, `button`       |
-| `click`       | down and up on the *same* node          | `node`, `button`       |
+**The ray follows the cursor when there is one, and the crosshair when there is
+not.** In follow / orbit (cursor free) it goes through the pointer. In first
+person — mouse-look captured, so no pointer — it goes down the camera's **view
+vector**, so you interact with whatever you are looking at, within
+`app.look_pick_range` (the reach; default unlimited). Set `app.look_pick = False`
+to switch the first-person crosshair off.
 
-`button` is `"left"` / `"middle"` / `"right"`; `x`/`y` is the cursor in pixels.
+| Type          | Fired when                                | Fields                 |
+|---------------|-------------------------------------------|------------------------|
+| `mouse_enter` | the aim moves onto a node                 | `node`, `x`, `y`       |
+| `mouse_leave` | the aim moves off a node                  | `node`, `x`, `y`       |
+| `mouse_over`  | every frame the aim is on a node          | `node`, `x`, `y`       |
+| `mouse_down`  | a button goes down on the aimed node      | `node`, `button`       |
+| `mouse_up`    | a button is released on the aimed node    | `node`, `button`       |
+| `click`       | down and up on the *same* node            | `node`, `button`       |
+
+`button` is `"left"` / `"middle"` / `"right"`; `x`/`y` is the cursor in pixels
+(`None` in first person — the aim is the crosshair, not a pointer).
 
 ```python
 box = scene.add(rome.Mesh.cube(), interactive=True)
@@ -587,7 +603,8 @@ app.on("mouse_down", lambda e: None if e.node else print("clicked empty space"))
 
 Also on the frame's `InputState`: `input.mouse_x/-y` (pixels), `input.mouse_nx/-ny`
 (0..1, `None` with no pointer), `input.mouse_down("left")`, `input.mouse_clicked(...)`.
-`rome.pick(scene, camera, nx, ny, aspect)` exposes the raycast directly.
+`rome.pick(scene, camera, nx, ny, aspect)` casts through a cursor directly;
+`rome.pick_along_view(scene, camera, max_distance)` casts down the view vector.
 
 ## Your game's events
 
@@ -703,8 +720,11 @@ body there; leaving it off seats the camera on wherever the body already is,
 **without teleporting the player** — which is what makes a live switch into
 first-person seamless.
 
-Mouse-look captures the cursor, which **disables mouse picking** (hover / click),
-so the starter turns it on only in first-person and off again when you leave it.
+Mouse-look captures the cursor, so there is no pointer — but **picking still
+works**: it follows the crosshair (the view vector) instead, firing hover / click
+on whatever you look at within `app.look_pick_range`. The starter keeps its
+clickable cube live in first person this way. See **Mouse interaction** in
+[docs/EVENTS.md](docs/EVENTS.md).
 """
 
 _GITIGNORE = """\

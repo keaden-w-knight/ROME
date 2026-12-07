@@ -11,7 +11,7 @@ import sys
 def main() -> int:
     import rome
     from rome.input import InputState
-    from rome.picking import pick, ray_from_camera, ray_hit
+    from rome.picking import pick, pick_along_view, ray_from_camera, ray_hit
 
     cam = rome.Camera(position=(0, 0, -5), target=(0, 0, 0), fov=50)
 
@@ -47,6 +47,16 @@ def main() -> int:
     plain = rome.Scene()
     plain.add(rome.Mesh.cube(), position=(0, 0, 0))
     assert pick(plain, cam, 0.5, 0.5, 1.0)[0] is None
+
+    # --- pick_along_view: cast down the camera's forward (first-person crosshair) -
+    hit, dist = pick_along_view(scene, cam)  # cam looks +z; near cube is ahead
+    assert hit is near and dist > 0
+    assert abs(dist - 4.42) < 0.2  # eye at z=-5 to the near cube's front face
+    assert pick_along_view(scene, cam, max_distance=2.0) == (None, None)  # out of reach
+    assert pick_along_view(scene, cam, max_distance=5.0)[0] is near        # within reach
+    behind = rome.Scene()
+    behind.add(rome.Mesh.cube(), position=(0, 0, -8), interactive=True)  # behind the eye
+    assert pick_along_view(behind, cam) == (None, None)  # the view vector never hits it
 
     # --- dispatch through App: hover / down / up / click -----------------------
     app = rome.App(backend="ascii")
@@ -95,12 +105,52 @@ def main() -> int:
     assert ("mouse_down", False, "right") in app_log
     assert not log  # nothing fired on the cube
 
-    # losing the pointer (terminal / mouse-look) ends a stale hover
+    # losing the pointer with view-vector picking off ends a stale hover
     log.clear()
-    frame(0.5, 0.5)  # hover on again
-    app.input = InputState()  # mouse_nx is None
+    app.look_pick = False
+    frame(0.5, 0.5)  # hover on again (cursor present)
+    app.input = InputState()  # mouse_nx is None, but mouse_look is off
     app._dispatch_mouse()
     assert ("node", "mouse_leave", None) in log
+    app.look_pick = True
+
+    # --- first person: no pointer, pick along the view vector (crosshair) --------
+    def fpframe(pressed=(), released=(), held=()):
+        # InputState() has mouse_nx None -> no pointer, as mouse-look leaves it.
+        app.input = InputState(mouse_pressed=frozenset(pressed),
+                               mouse_released=frozenset(released),
+                               mouse_buttons=frozenset(held))
+        app._dispatch_mouse()
+
+    # mouse-look off: no pointer means no interaction at all (just a stale-hover end)
+    log.clear(); app._hover = None; app._mouse_look = False
+    fpframe()
+    assert not log
+
+    # mouse-look on: the camera looks at the cube, so the crosshair hovers it
+    app._mouse_look = True
+    log.clear(); app._hover = None
+    fpframe()
+    assert ("node", "mouse_enter", None) in log and ("node", "mouse_over", None) in log
+    log.clear()
+    fpframe(pressed=["left"], held=["left"])  # look + press -> down on the cube
+    assert ("node", "mouse_down", "left") in log
+    fpframe(released=["left"])               # release while still looking -> click
+    assert ("node", "mouse_up", "left") in log and ("node", "click", "left") in log
+
+    # out of reach: the same aim, but the cube is beyond look_pick_range
+    log.clear(); app._hover = None
+    app.look_pick_range = 2.0  # the cube's face is ~4.42 units away
+    fpframe()
+    assert not any(e[1] == "mouse_enter" for e in log)
+    app.look_pick_range = float("inf")
+
+    # view-vector picking switched off: no hover even in first person
+    log.clear(); app._hover = None
+    app.look_pick = False
+    fpframe()
+    assert not log
+    app.look_pick = True
 
     print("picking: all checks passed")
     return 0

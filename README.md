@@ -110,10 +110,10 @@ only looks, while the player keeps moving it — so the camera *is* the player.
 ## Mouse picking
 
 Mark a node `interactive=True` (or just give it a mouse listener) and ROME casts a
-ray from the camera through the cursor each frame, firing events on the node under
-it — `mouse_enter` / `mouse_leave` / `mouse_over`, `mouse_down` / `mouse_up`, and
-`click` (down and up on the same node). The app fires them too, with `node` set
-(or `None` for empty space). GPU backend, cursor free (mouse-look off).
+ray from the camera each frame, firing events on the node it hits — `mouse_enter` /
+`mouse_leave` / `mouse_over`, `mouse_down` / `mouse_up`, and `click` (down and up on
+the same node). The app fires them too, with `node` set (or `None` for empty space).
+GPU backend.
 
 ```python
 box = scene.add(rome.Mesh.cube(), interactive=True)
@@ -121,8 +121,13 @@ box.on("mouse_enter", lambda e: setattr(e.node, "color", (1, 1, 0.3)))
 box.on("click", lambda e: print("clicked", e.button))      # "left"/"middle"/"right"
 ```
 
-`rome.pick(scene, camera, nx, ny, aspect)` runs the raycast directly, and the
-frame's `InputState` carries `mouse_x/y`, `mouse_nx/ny` and `mouse_down(button)`.
+**The ray follows the cursor, or the crosshair in first person.** With a pointer
+(follow / orbit) it goes through the cursor; with the cursor captured for mouse-look
+it goes down the camera's **view vector**, so you interact with whatever you look at,
+within `app.look_pick_range` (the reach — `app.look_pick = False` turns it off).
+`rome.pick(scene, camera, nx, ny, aspect)` casts through a cursor directly and
+`rome.pick_along_view(scene, camera, max_distance)` down the view vector; the frame's
+`InputState` carries `mouse_x/y`, `mouse_nx/ny` and `mouse_down(button)`.
 
 ## Toolchain
 
