@@ -99,6 +99,14 @@ mode from the current view and ease in over `blend` seconds (default 0.3) — so
 `fixed → glide` hand-off glides over instead of cutting. `cam.shake(amp, dur)`
 layers a decaying jitter on any mode.
 
+**Move relative to the camera.** `cam.ground_basis()` returns the forward/right
+directions flattened onto the ground, so a player presses *forward* toward wherever
+the camera looks — the controls stay put across a follow → orbit → first-person
+switch. `cam.forward()` is the full 3-D aim; `cam.turn(dyaw, dpitch)` rotates an
+`orbit` or `controllable` view (pitch clamped). First-person is
+`controllable(body=player.body, move_speed=0.0)`: the camera rides the body and
+only looks, while the player keeps moving it — so the camera *is* the player.
+
 ## Mouse picking
 
 Mark a node `interactive=True` (or just give it a mouse listener) and ROME casts a

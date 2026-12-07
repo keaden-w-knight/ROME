@@ -51,33 +51,21 @@ def main() -> None:
     cfg = load_config()
     scene = build_scene(ROOT, cfg)
     p = cfg["player"]
-    player = Player(
-        position=tuple(p["start"]),
-        speed=p["speed"],
-        sensitivity=p["sensitivity"],
-        radius=p.get("radius", 0.4),
-    )
+    player = Player(position=tuple(p["start"]), speed=p["speed"], radius=p.get("radius", 0.4))
     scene.add_node(player.node)  # make the avatar visible in the scene
 
     # The camera watches the player. Each mode is a different way to watch; the C
-    # key cycles them and every switch *eases* over — it never snaps. See the
-    # Camera module (docs/CAMERA.md) for follow / orbit / fixed / glide / free.
+    # key cycles them and every switch *eases* over — it never snaps. Movement is
+    # always in the camera's frame (game/player.py), so the controls feel the same
+    # in every mode. See the Camera module (docs/CAMERA.md).
     cam = cfg.get("camera", {})
     offset = tuple(cam.get("follow_offset", [0.0, 3.0, -7.0]))
-    orbit_speed = cam.get("orbit_speed", 0.4)
-    modes = ["follow", "orbit", "fixed"]
-
-    def apply_mode(camera: rome.Camera, name: str, blend: float = 0.6) -> None:
-        if name == "follow":
-            camera.to_follow(player.node, offset=offset, blend=blend)
-        elif name == "orbit":
-            camera.to_orbit(center=player.node, dist=8.0, pitch=0.5, speed=orbit_speed, blend=blend)
-        elif name == "fixed":
-            camera.to_fixed(position=(11.0, 9.0, -11.0), target=(0.0, 1.0, 0.0), blend=blend)
-
-    camera = rome.Camera.follow(player.node, offset=offset, fov=p["fov"])
+    orbit_dist = cam.get("orbit_distance", 8.0)
+    turn_rate = cam.get("turn_speed", 2.0)
+    modes = ["follow", "orbit", "first"]
     state = {"mode": 0}
 
+    camera = rome.Camera.follow(player.node, offset=offset, fov=p["fov"])
     app = rome.App(
         scene=scene,
         camera=camera,
@@ -86,18 +74,38 @@ def main() -> None:
         height=cfg["window"]["height"],
         title=cfg["game"]["title"],
     )
-    # Mouse-look stays OFF so the cursor is free to click things (the mouse turns
-    # the player instead). Turn it on for first-person free-look — but then the
-    # cursor is captured and mouse picking (the clickable cube) is disabled.
-    # app.set_mouse_look(True)
+
+    def apply_mode(name: str, blend: float = 0.6) -> None:
+        first = name == "first"
+        # First-person captures the cursor to aim (so mouse picking — the clickable
+        # cube — is off); the other modes leave it free to click.
+        app.set_mouse_look(first)
+        player.node.visible = not first  # don't render your own head in first person
+        if name == "follow":
+            app.camera.to_follow(player.node, offset=offset, blend=blend)
+        elif name == "orbit":
+            app.camera.to_orbit(center=player.node, dist=orbit_dist, pitch=0.5, blend=blend)
+        elif name == "first":
+            # The camera IS the player: it sits on the body and looks with the mouse.
+            # move_speed=0 because game/player.py does the moving (camera-relative).
+            app.camera.to_controllable(body=player.body, move_speed=0.0,
+                                       look_speed=p["sensitivity"], blend=0.4)
+
     title = cfg["game"]["title"]
-    print(f"{title} — {app.info()}   (WASD move, Q/E turn, C camera, click the cube)")
+    print(f"{title} — {app.info()}   (WASD move, Q/E turn view, C camera, click the cube)")
 
     # Refresh an FPS readout in the title a couple of times a second.
     stats = {"time": 0.0, "frames": 0}
 
     def update(app: rome.App) -> None:
-        player.update(app.dt, app.input, app.scene)
+        # Q/E rotate the orbit view (keys, so the mouse stays free to click). In
+        # first-person the controllable camera turns with the mouse and Q/E itself.
+        if app.camera.mode == "orbit":
+            if app.input.down("q"):
+                app.camera.turn(-turn_rate * app.dt)
+            if app.input.down("e"):
+                app.camera.turn(turn_rate * app.dt)
+        player.update(app.dt, app.input, app.scene, app.camera)
         stats["time"] += app.dt
         stats["frames"] += 1
         if stats["time"] >= 0.5:
@@ -112,7 +120,7 @@ def main() -> None:
             event.app.close()
         elif event.key == "c":  # cycle the camera mode (eased, no jump)
             state["mode"] = (state["mode"] + 1) % len(modes)
-            apply_mode(event.app.camera, modes[state["mode"]])
+            apply_mode(modes[state["mode"]])
         elif event.key == "space":  # the starter HUD-marker example
             if marker:
                 event.app.hud.items.remove(marker.pop())
@@ -193,16 +201,17 @@ def build_scene(root: Path, cfg: dict) -> rome.Scene:
 '''
 
 _PLAYER = '''\
-"""The player: a visible avatar you move with WASD, turning with Q/E or the mouse.
+"""The player: a visible avatar you move with WASD, **relative to the camera**.
 
 Movement goes through a rome.CharacterController — a kinematic sphere that slides
 along solid nodes instead of walking through them (set `solid=True` on the things
 that should block it; see game/world.py). `plane_lock` keeps it at a fixed height,
 so this is a flat walker; drop it (and feed gravity) for falling.
 
-The *camera* is not here: main.py points a rome.Camera at `player.node` and lets
-you switch how it watches — follow / orbit / fixed — with the C key. That split is
-the point of the camera module; see docs/CAMERA.md.
+The controls are in the *camera's* frame: whatever way the camera faces is forward
+(W), its screen-right is sideways (D). That comes straight from the camera via
+`camera.ground_basis()`, so the feel is the same in every view — follow, orbit, or
+first-person. The camera itself lives in main.py; see docs/CAMERA.md.
 """
 from __future__ import annotations
 
@@ -215,17 +224,12 @@ class Player:
     def __init__(
         self,
         position: tuple[float, float, float] = (0.0, 1.0, 0.0),
-        yaw: float = 0.0,
         speed: float = 4.0,
-        sensitivity: float = 0.0025,
-        turn_speed: float = 2.0,
         radius: float = 0.4,
     ) -> None:
         self.body = rome.CharacterController(position, radius=radius, plane_lock=True)
-        self.yaw = yaw
         self.speed = speed
-        self.sensitivity = sensitivity
-        self.turn_speed = turn_speed
+        self.yaw = 0.0  # facing, updated from the travel direction
         # A visible avatar so you can see yourself in the follow / orbit views. A
         # sphere's world radius is ~0.577*scale (the mesh is unit-diagonal), so
         # scale it back up to the collision radius.
@@ -241,24 +245,23 @@ class Player:
         self.node.position = tuple(self.body.position)
         self.node.rotation = (0.0, self.yaw, 0.0)
 
-    def update(self, dt: float, input: rome.InputState, scene: rome.Scene) -> None:
-        # Turn: the mouse (when it is free, i.e. mouse-look is off) or Q/E.
-        self.yaw += input.mouse_dx * self.sensitivity
-        if input.down("q"):
-            self.yaw -= self.turn_speed * dt
-        if input.down("e"):
-            self.yaw += self.turn_speed * dt
-
-        # Move on the ground plane, relative to the way we're facing.
-        # Right is world -X at yaw 0, matching the camera's screen-right.
-        fx, fz = -math.sin(self.yaw), math.cos(self.yaw)
-        rx, rz = -math.cos(self.yaw), -math.sin(self.yaw)
-        forward = (1.0 if input.down("w") else 0.0) - (1.0 if input.down("s") else 0.0)
-        strafe = (1.0 if input.down("d") else 0.0) - (1.0 if input.down("a") else 0.0)
-        step = self.speed * dt
-        delta = ((fx * forward + rx * strafe) * step, 0.0, (fz * forward + rz * strafe) * step)
+    def update(self, dt: float, input: rome.InputState, scene: rome.Scene,
+               camera: rome.Camera) -> None:
+        # Move in the camera's frame: forward is where it looks (flattened to the
+        # ground), right is its screen-right. So W is always "into the screen".
+        fwd, right = camera.ground_basis()
+        f = (1.0 if input.down("w") else 0.0) - (1.0 if input.down("s") else 0.0)
+        s = (1.0 if input.down("d") else 0.0) - (1.0 if input.down("a") else 0.0)
+        move = (fwd[0] * f + right[0] * s, 0.0, fwd[2] * f + right[2] * s)
+        mag = math.hypot(move[0], move[2])
+        if mag > 1e-6:
+            step = self.speed * dt / mag  # normalise so diagonals aren't faster
+            move = (move[0] * step, 0.0, move[2] * step)
+            self.yaw = math.atan2(-move[0], move[2])  # face the way we travel
+        else:
+            move = (0.0, 0.0, 0.0)
         # Hand the intended move to the controller; it slides us out of any solid.
-        self.body.move(delta, scene)
+        self.body.move(move, scene)
         self._sync()
 '''
 
@@ -278,8 +281,8 @@ width = __WIDTH__
 height = __HEIGHT__
 
 [player]
-# Starting position (x, y, z), camera field of view, move speed, turn
-# sensitivity (mouse), and the collision radius (how close to a solid you get).
+# Starting position (x, y, z), camera field of view, move speed, first-person
+# mouse-look sensitivity, and the collision radius (how close to a solid you get).
 start = [0.0, 1.0, 0.0]
 fov = 60.0
 speed = 4.0
@@ -287,11 +290,13 @@ sensitivity = 0.0025
 radius = 0.4
 
 [camera]
-# How the camera watches the player; main.py cycles follow/orbit/fixed with C.
-# follow_offset is where the follow camera sits relative to the player; orbit_speed
-# is how fast the orbit view spins (radians/second).
+# How the camera watches the player; main.py cycles follow/orbit/first with C.
+# follow_offset is where the follow camera sits relative to the player;
+# orbit_distance is how far the orbit view sits; turn_speed is the Q/E view-rotation
+# rate (radians/second) in orbit mode.
 follow_offset = [0.0, 3.0, -7.0]
-orbit_speed = 0.4
+orbit_distance = 8.0
+turn_speed = 2.0
 """
 
 _README = """\
@@ -307,10 +312,11 @@ python main.py
 
 | | |
 |---|---|
-| **W/A/S/D** or **arrows** | move / strafe the player |
-| **Q / E** or **mouse** | turn |
-| **C** | change camera (follow → orbit → fixed) |
-| **click the cube** | toggle it (GPU backend) |
+| **W/A/S/D** or **arrows** | move, relative to the camera (W = into the screen) |
+| **Q / E** | rotate the view (orbit mode; and first-person, with the mouse) |
+| **mouse** | look (first-person) |
+| **C** | change camera: follow → orbit → first-person |
+| **click the cube** | toggle it (GPU backend; follow / orbit — cursor free) |
 | **Esc** | quit |
 
 ## Project layout
@@ -328,11 +334,13 @@ Switch renderer in `config/game.toml`: `backend = "vulkan"` (GPU window) or
 
 The player and the camera are separate: `game/player.py` moves an avatar, and
 `main.py` points a `rome.Camera` at it. Press **C** to cycle how it watches —
-follow, orbit, fixed — and notice each switch *eases* over rather than snapping.
-The full set of modes, and how to switch without a jump, is in
-**[docs/CAMERA.md](docs/CAMERA.md)**. For classic first-person free-look, uncomment
-`app.set_mouse_look(True)` in `main.py` and point a `rome.Camera.controllable` at
-the player body (note: mouse-look captures the cursor, so clicking is then off).
+**follow**, **orbit**, and **first-person** (where the camera *is* the player) —
+and notice each switch *eases* over rather than snapping.
+
+Movement is always in the **camera's frame**: `game/player.py` reads
+`camera.ground_basis()`, so W goes where the camera looks and D is its screen-right,
+whichever mode you are in. The full set of modes, the no-jump switching, and the
+first-person recipe are in **[docs/CAMERA.md](docs/CAMERA.md)**.
 
 ## Building a scene (`game/world.py`)
 
@@ -597,7 +605,8 @@ A `rome.Camera` always exposes the four things every backend reads — `position
 `target`, `up`, `fov` — and on top of them a **mode** that recomputes them each
 frame. `App` calls `camera.update(app)` just before drawing, so follow / orbit /
 glide / controllable all reflect this frame's movement and input before anything
-is drawn. The starter (`main.py`) cycles follow → orbit → fixed with the **C** key.
+is drawn. The starter (`main.py`) cycles follow → orbit → first-person with the
+**C** key.
 
 ## Modes
 
@@ -647,18 +656,55 @@ cam.to_follow(player.node, blend=0.0)                            # instant (stil
 `cam.shake(amplitude, duration)` layers a decaying jitter on top of any mode — for
 a hit, an explosion, a landing.
 
-## First-person
+## Moving relative to the camera
 
-Point a `controllable` camera at the player's collision body and turn mouse-look
-on so the cursor is captured for aiming:
+A player should move the way the camera faces, whatever mode it is in — pressing
+*forward* goes where you are looking, not along a world axis — so that switching
+follow → orbit → first-person never flips the controls. Ask the camera for its
+**ground basis**: the forward and right directions flattened onto the ground
+plane (y = 0, so looking down a slope never slows you):
 
 ```python
-cam = rome.Camera.controllable(body=player.body, fov=70)
-app.set_mouse_look(True)
+fwd, right = camera.ground_basis()
+move = (fwd[0] * forward_input + right[0] * strafe_input,
+        0.0,
+        fwd[2] * forward_input + right[2] * strafe_input)
+player.body.move(normalize(move) * speed * dt, scene)
 ```
 
-Mouse-look captures the cursor, which **disables mouse picking** (hover/click) —
-that is why the starter leaves it off and turns the player with the mouse instead.
+`camera.forward()` is the unflattened aim (a full 3-D direction) when you want it.
+Keeping movement in the Player and *reading* the camera this way means the two
+never fight: in first-person the camera sits on the body (below) and the Player
+still does the moving.
+
+## Rotating the view: `turn()`
+
+`camera.turn(dyaw, dpitch=0.0)` rotates an `orbit` or `controllable` camera by a
+delta, pitch clamped so it never flips over. The starter uses it two ways: **Q / E**
+spin the orbit camera, and a first-person camera reads the mouse itself. Because
+both modes carry the same `yaw` / `pitch`, one call steers either.
+
+## First-person — the camera *is* the player
+
+`controllable` with a `body=` is the first-person mode: the camera rides the
+collision body and looks where the mouse points.
+
+```python
+cam = rome.Camera.controllable(body=player.body, fov=70, move_speed=0.0)
+app.set_mouse_look(True)      # capture the cursor for aiming
+player.node.visible = False   # you are inside the avatar — hide it
+```
+
+Pass `move_speed=0.0` so the camera only *looks* (yaw / pitch) and the Player
+keeps doing the moving through its ground basis — otherwise both would move the
+body and it would travel twice as fast. Omit `body=` for a free-fly camera that
+moves itself. Giving `position=` to `to_controllable()` at runtime places the
+body there; leaving it off seats the camera on wherever the body already is,
+**without teleporting the player** — which is what makes a live switch into
+first-person seamless.
+
+Mouse-look captures the cursor, which **disables mouse picking** (hover / click),
+so the starter turns it on only in first-person and off again when you leave it.
 """
 
 _GITIGNORE = """\

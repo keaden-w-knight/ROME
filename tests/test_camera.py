@@ -11,7 +11,9 @@ import sys
 
 def main() -> int:
     import rome
-    from rome.camera import Camera, _dir_to_yaw_pitch, _forward, _len, _sub
+    from rome.camera import (
+        Camera, _PITCH_LIMIT, _cross, _dir_to_yaw_pitch, _forward, _len, _norm, _sub,
+    )
 
     def vclose(a, b, t=1e-4):
         return _len(_sub(tuple(a), tuple(b))) <= t
@@ -146,6 +148,51 @@ def main() -> int:
     c = rome.Camera.fixed(position=(1, 1, 1), target=(0, 0, 0))
     c.set_mode("orbit", center=(0, 0, 0), blend=0.0)
     assert c.mode == "orbit"
+
+    # --- ground_basis: camera-relative movement --------------------------------
+    # looking flat down +z: forward is +z, right is screen-right (world -x here)
+    c = rome.Camera.fixed(position=(0, 0, 0), target=(0, 0, 1))
+    fwd, right = c.ground_basis()
+    assert vclose(fwd, (0, 0, 1)) and vclose(right, (-1, 0, 0)), (fwd, right)
+    # pitched down: the up/down tilt is flattened out, length stays unit
+    c = rome.Camera.fixed(position=(0, 5, 0), target=(0, 0, 5))
+    fwd, right = c.ground_basis()
+    assert abs(fwd[1]) < 1e-9 and vclose(fwd, (0, 0, 1)), fwd
+    assert abs(_len(fwd) - 1) < 1e-6 and abs(_len(right) - 1) < 1e-6
+    # right is orthogonal to forward and both lie on the ground plane
+    assert abs(fwd[0] * right[0] + fwd[2] * right[2]) < 1e-6
+    assert right[1] == 0.0
+    # looking straight down has no ground direction: falls back to world +z
+    c = rome.Camera.fixed(position=(0, 5, 0), target=(0, 0, 0))
+    fwd, _ = c.ground_basis()
+    assert vclose(fwd, (0, 0, 1)), fwd
+    # forward() keeps the tilt that ground_basis drops
+    c = rome.Camera.fixed(position=(0, 5, 0), target=(0, 0, 5))
+    assert c.forward()[1] < 0 and abs(_len(c.forward()) - 1) < 1e-6
+
+    # --- turn: rotates orbit / controllable, no-op elsewhere -------------------
+    c = rome.Camera.orbit(center=(0, 0, 0), dist=5, yaw=0.0, pitch=0.0)
+    c.turn(0.5, 0.2)
+    assert abs(c._p["yaw"] - 0.5) < 1e-9 and abs(c._p["pitch"] - 0.2) < 1e-9
+    c.turn(0.0, 100.0)  # pitch clamps, never flips over
+    assert abs(c._p["pitch"]) <= _PITCH_LIMIT + 1e-9
+    cc = rome.Camera.controllable(position=(0, 0, 0), yaw=0.1, pitch=0.0)
+    cc.turn(0.3)
+    assert abs(cc._p["yaw"] - 0.4) < 1e-9
+    f = rome.Camera.fixed(position=(1, 1, 1), target=(0, 0, 0))  # no free orientation
+    f.turn(1.0, 1.0)  # safe to call unconditionally; nothing changes
+    f.update(dt=0.0)
+    assert vclose(f.position, (1, 1, 1)) and vclose(f.target, (0, 0, 0))
+
+    # --- first-person body is never teleported by the camera -------------------
+    body = rome.CharacterController((2, 1, 2), radius=0.3, plane_lock=True)
+    c = rome.Camera.controllable(body=body)  # no position: sit on the body
+    assert vclose(tuple(body.position), (2, 1, 2))  # body stayed put
+    assert vclose(c.position, (2, 1, 2))  # camera adopted the body's position
+    c.to_controllable(body=body, blend=0.0)  # a live switch must not move the body
+    assert vclose(tuple(body.position), (2, 1, 2))
+    c.to_controllable(position=(5, 1, 5), body=body, blend=0.0)  # explicit places both
+    assert vclose(tuple(body.position), (5, 1, 5)) and vclose(c._p["pos"], (5, 1, 5))
 
     # --- App wiring: draw() advances the camera's mode -------------------------
     app = rome.App(backend="ascii")

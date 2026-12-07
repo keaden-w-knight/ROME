@@ -65,6 +65,10 @@ def _norm(a: Vec3) -> Vec3:
     return (a[0] / n, a[1] / n, a[2] / n) if n > 1e-9 else (0.0, 0.0, 0.0)
 
 
+def _cross(a: Vec3, b: Vec3) -> Vec3:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
 def _smoothstep(t: float) -> float:
     t = 0.0 if t < 0 else 1.0 if t > 1 else t
     return t * t * (3.0 - 2.0 * t)
@@ -160,15 +164,21 @@ class Camera:
         return cam
 
     @classmethod
-    def controllable(cls, position: Vec3 = (0.0, 1.6, -6.0), *, yaw: float = 0.0,
+    def controllable(cls, position: Vec3 | None = None, *, yaw: float = 0.0,
                      pitch: float = 0.0, fov: float = 60.0, move_speed: float = 4.0,
                      look_speed: float = 0.0025, turn_speed: float = 1.5, fly: bool = False,
                      body=None, up: Vec3 = (0.0, 1.0, 0.0)) -> "Camera":
-        """Free-look you drive. Mouse looks (GPU); Q/E turn and R/F tilt as a key
-        fallback (terminal). WASD moves; with ``fly`` Space/Z go up/down and you
-        move where you look. Pass ``body`` (a ``rome.CharacterController``) to move
-        through it so you collide and slide; otherwise the camera flies freely."""
-        cam = cls(position=position, up=up, fov=fov)
+        """First-person free-look you drive — **the camera is the player**. Mouse
+        looks (GPU); Q/E turn and R/F tilt as a key fallback (terminal). WASD moves;
+        with ``fly`` Space/Z go up/down and you move where you look. Pass ``body`` (a
+        ``rome.CharacterController``) to move through it so you collide and slide;
+        the camera then sits on the body. With no ``position`` it starts at the
+        body's position (or a default when there is no body), so the body is never
+        moved by accident."""
+        start = position
+        if start is None:
+            start = tuple(body.position) if body is not None else (0.0, 1.6, -6.0)
+        cam = cls(position=start, up=up, fov=fov)
         cam.to_controllable(position=position, yaw=yaw, pitch=pitch, move_speed=move_speed,
                             look_speed=look_speed, turn_speed=turn_speed, fly=fly,
                             body=body, blend=0.0)
@@ -260,16 +270,23 @@ class Camera:
                         pitch: float | None = None, move_speed: float = 4.0,
                         look_speed: float = 0.0025, turn_speed: float = 1.5,
                         fly: bool = False, body=None, blend: float | None = None) -> "Camera":
-        """Take the controls. yaw/pitch default to the current look direction, so
-        you keep aiming where the camera already was."""
+        """Take the controls (first-person). yaw/pitch default to the current look
+        direction, so you keep aiming where the camera already was. With a ``body``
+        and no explicit ``position`` the camera sits on the body (it is never moved);
+        an explicit ``position`` places both the camera and the body there."""
         self._begin("controllable", blend)
         if yaw is None or pitch is None:
             syaw, spitch = _dir_to_yaw_pitch(_sub(self.target, self.position))
             yaw = syaw if yaw is None else yaw
             pitch = spitch if pitch is None else pitch
-        pos = tuple(position) if position is not None else self.position
-        if body is not None:
-            body.position = pos
+        if position is not None:
+            pos = tuple(position)
+            if body is not None:
+                body.position = pos  # explicit placement moves the body too
+        elif body is not None:
+            pos = tuple(body.position)  # sit on the body; don't teleport it
+        else:
+            pos = self.position
         self._p = {"pos": pos, "yaw": yaw, "pitch": pitch, "move_speed": move_speed,
                    "look_speed": look_speed, "turn_speed": turn_speed, "fly": fly, "body": body}
         return self
@@ -324,6 +341,37 @@ class Camera:
         self._shake_amp = amplitude
         self._shake_dur = max(1e-3, duration)
         self._shake_t = 0.0
+        return self
+
+    # --- queries & view control -----------------------------------------------
+
+    def forward(self) -> Vec3:
+        """The unit view direction (camera → target)."""
+        return _norm(_sub(self.target, self.position))
+
+    def ground_basis(self) -> tuple[Vec3, Vec3]:
+        """``(forward, right)`` unit vectors flattened onto the ground plane, for
+        camera-relative movement: `forward` is where the camera looks with the up/
+        down tilt removed, `right` is screen-right. Move a character with these and
+        W/S/A/D stay relative to the view in *any* mode — follow, orbit, first-person
+        — so forward is always "into the screen". Looking straight down falls back to
+        world +Z."""
+        f = _sub(self.target, self.position)
+        ground = (f[0], 0.0, f[2])
+        if ground[0] * ground[0] + ground[2] * ground[2] < 1e-12:
+            ground = (0.0, 0.0, 1.0)  # looking straight up/down: no ground direction
+        fwd = _norm(ground)
+        right = _norm(_cross(fwd, (0.0, 1.0, 0.0)))
+        return fwd, right
+
+    def turn(self, dyaw: float, dpitch: float = 0.0) -> "Camera":
+        """Rotate the view by ``dyaw``/``dpitch`` radians, in the modes that carry a
+        free orientation (``orbit`` and ``controllable``). A no-op for fixed / follow
+        / glide / manual, so it is safe to call unconditionally."""
+        p = self._p
+        if self.mode in ("orbit", "controllable") and "yaw" in p:
+            p["yaw"] = p["yaw"] + dyaw
+            p["pitch"] = max(-_PITCH_LIMIT, min(_PITCH_LIMIT, p.get("pitch", 0.0) + dpitch))
         return self
 
     # --- per-frame update -----------------------------------------------------
