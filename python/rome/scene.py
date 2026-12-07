@@ -223,6 +223,12 @@ class Scene:
         self.nodes.append(node)
         return node
 
+    def add_node(self, node: Node) -> Node:
+        """Add a Node you built yourself (e.g. a player avatar). ``add`` is the
+        usual path; this is for when you already hold the Node."""
+        self.nodes.append(node)
+        return node
+
     def add_light(self, light: Light) -> Light:
         self.lights.append(light)
         return light

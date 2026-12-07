@@ -53,59 +53,78 @@ def main() -> None:
     p = cfg["player"]
     player = Player(
         position=tuple(p["start"]),
-        fov=p["fov"],
         speed=p["speed"],
         sensitivity=p["sensitivity"],
         radius=p.get("radius", 0.4),
     )
+    scene.add_node(player.node)  # make the avatar visible in the scene
+
+    # The camera watches the player. Each mode is a different way to watch; the C
+    # key cycles them and every switch *eases* over — it never snaps. See the
+    # Camera module (docs/CAMERA.md) for follow / orbit / fixed / glide / free.
+    cam = cfg.get("camera", {})
+    offset = tuple(cam.get("follow_offset", [0.0, 3.0, -7.0]))
+    orbit_speed = cam.get("orbit_speed", 0.4)
+    modes = ["follow", "orbit", "fixed"]
+
+    def apply_mode(camera: rome.Camera, name: str, blend: float = 0.6) -> None:
+        if name == "follow":
+            camera.to_follow(player.node, offset=offset, blend=blend)
+        elif name == "orbit":
+            camera.to_orbit(center=player.node, dist=8.0, pitch=0.5, speed=orbit_speed, blend=blend)
+        elif name == "fixed":
+            camera.to_fixed(position=(11.0, 9.0, -11.0), target=(0.0, 1.0, 0.0), blend=blend)
+
+    camera = rome.Camera.follow(player.node, offset=offset, fov=p["fov"])
+    state = {"mode": 0}
 
     app = rome.App(
         scene=scene,
-        camera=player.camera,
+        camera=camera,
         backend=cfg["render"]["backend"],
         width=cfg["window"]["width"],
         height=cfg["window"]["height"],
         title=cfg["game"]["title"],
     )
-    app.set_mouse_look(True)  # capture the mouse for look (GPU; the terminal ignores it)
+    # Mouse-look stays OFF so the cursor is free to click things (the mouse turns
+    # the player instead). Turn it on for first-person free-look — but then the
+    # cursor is captured and mouse picking (the clickable cube) is disabled.
+    # app.set_mouse_look(True)
     title = cfg["game"]["title"]
-    print(f"{title} — {app.info()}")
+    print(f"{title} — {app.info()}   (WASD move, Q/E turn, C camera, click the cube)")
 
     # Refresh an FPS readout in the title a couple of times a second.
     stats = {"time": 0.0, "frames": 0}
 
     def update(app: rome.App) -> None:
-        if app.input.down("escape"):
-            app.close()
-            return
         player.update(app.dt, app.input, app.scene)
-        app.camera = player.camera
-
         stats["time"] += app.dt
         stats["frames"] += 1
         if stats["time"] >= 0.5:
-            app.set_title(f"{title} — {stats['frames'] / stats['time']:.0f} fps")
+            app.set_title(f"{title} — {stats['frames'] / stats['time']:.0f} fps"
+                          f" — camera: {modes[state['mode']]}")
             stats["time"] = 0.0
             stats["frames"] = 0
 
-    # Example event listener — press Space to toggle a HUD marker. Add your own
-    # (custom keys, triggers, how the player reacts) here. See docs/EVENTS.md.
-    marker = []
-
     @app.on("key_down")
     def on_key(event):
-        if event.key == "space":
+        if event.key == "escape":
+            event.app.close()
+        elif event.key == "c":  # cycle the camera mode (eased, no jump)
+            state["mode"] = (state["mode"] + 1) % len(modes)
+            apply_mode(event.app.camera, modes[state["mode"]])
+        elif event.key == "space":  # the starter HUD-marker example
             if marker:
                 event.app.hud.items.remove(marker.pop())
             else:
                 marker.append(event.app.hud.add(rome.Mesh.sphere(), x=0.5, y=0.08, size=0.04,
                                                 color=(1.0, 0.9, 0.3)))
 
-    # A one-line lambda listener with a bound "this" (the player, passed as the
-    # 3rd arg): press F to toggle sprint. No named function needed.
-    app.on("key_down",
-           lambda e, p: (setattr(p, "speed", 8.0 if p.speed < 6 else 4.0) if e.key == "f" else None),
-           player)
+    marker = []
+
+    # A click on empty space (no node) — the app fires mouse events too. The
+    # clickable cube wires its own hover/click in game/world.py.
+    app.on("mouse_down", lambda e: print("clicked empty space") if e.node is None else None)
 
     app.run(update)
 
@@ -138,6 +157,22 @@ def build_scene(root: Path, cfg: dict) -> rome.Scene:
     scene.add(rome.Mesh.cube(), position=(0.0, 1.2, 7.0), scale=1.4,
               color=(0.5, 0.8, 0.5), collision=True, solid=True, static_body=True)
 
+    # A clickable cube. `interactive=True` opts it into mouse picking, so ROME
+    # casts a ray from the camera through the cursor and fires events on it. Hover
+    # highlights it; a click toggles it on/off. (GPU backend, cursor free — that is
+    # why main.py leaves mouse-look off. See docs/EVENTS.md and docs/CAMERA.md.)
+    idle, hover, on = (0.55, 0.55, 0.60), (1.0, 0.85, 0.30), (0.30, 0.85, 0.45)
+    button = scene.add(rome.Mesh.cube(), position=(4.0, 1.0, 1.0), scale=0.8,
+                       color=idle, interactive=True, name="button")
+
+    def toggle(e):
+        e.node.active = not getattr(e.node, "active", False)
+        print("cube is now", "ON" if e.node.active else "off")
+
+    button.on("mouse_enter", lambda e: setattr(e.node, "color", hover))
+    button.on("mouse_leave", lambda e: setattr(e.node, "color", on if getattr(e.node, "active", False) else idle))
+    button.on("click", toggle)
+
     # Any .obj / .glb / .gltf dropped in assets/ is loaded automatically.
     assets = root / "assets"
     if assets.is_dir():
@@ -158,15 +193,16 @@ def build_scene(root: Path, cfg: dict) -> rome.Scene:
 '''
 
 _PLAYER = '''\
-"""Player control: an FPS-style free-look camera that collides with the world.
-
-WASD / arrow keys move; the mouse looks around (GPU backend). In the terminal
-there's no mouse, so Q / E turn instead.
+"""The player: a visible avatar you move with WASD, turning with Q/E or the mouse.
 
 Movement goes through a rome.CharacterController — a kinematic sphere that slides
 along solid nodes instead of walking through them (set `solid=True` on the things
-you want to block the player; see game/world.py). `plane_lock` keeps the eye at a
-fixed height, so this is a flat walker; drop it (and feed gravity) for falling.
+that should block it; see game/world.py). `plane_lock` keeps it at a fixed height,
+so this is a flat walker; drop it (and feed gravity) for falling.
+
+The *camera* is not here: main.py points a rome.Camera at `player.node` and lets
+you switch how it watches — follow / orbit / fixed — with the C key. That split is
+the point of the camera module; see docs/CAMERA.md.
 """
 from __future__ import annotations
 
@@ -178,48 +214,42 @@ import rome
 class Player:
     def __init__(
         self,
-        position: tuple[float, float, float] = (0.0, 1.6, -6.0),
+        position: tuple[float, float, float] = (0.0, 1.0, 0.0),
         yaw: float = 0.0,
-        pitch: float = 0.0,
-        fov: float = 60.0,
         speed: float = 4.0,
         sensitivity: float = 0.0025,
+        turn_speed: float = 2.0,
         radius: float = 0.4,
     ) -> None:
         self.body = rome.CharacterController(position, radius=radius, plane_lock=True)
         self.yaw = yaw
-        self.pitch = pitch
-        self.fov = fov
         self.speed = speed
         self.sensitivity = sensitivity
-        self._refresh()
+        self.turn_speed = turn_speed
+        # A visible avatar so you can see yourself in the follow / orbit views. A
+        # sphere's world radius is ~0.577*scale (the mesh is unit-diagonal), so
+        # scale it back up to the collision radius.
+        self.node = rome.Node(mesh=rome.Mesh.sphere(), position=tuple(position),
+                              scale=radius / 0.577, color=(0.92, 0.55, 0.28))
+        self._sync()
 
     @property
     def position(self) -> tuple[float, float, float]:
         return self.body.position
 
-    def _refresh(self) -> None:
-        x, y, z = self.body.position
-        cp = math.cos(self.pitch)
-        fwd = (-math.sin(self.yaw) * cp, math.sin(self.pitch), math.cos(self.yaw) * cp)
-        self.camera = rome.Camera(
-            position=(x, y, z),
-            target=(x + fwd[0], y + fwd[1], z + fwd[2]),
-            fov=self.fov,
-        )
+    def _sync(self) -> None:
+        self.node.position = tuple(self.body.position)
+        self.node.rotation = (0.0, self.yaw, 0.0)
 
     def update(self, dt: float, input: rome.InputState, scene: rome.Scene) -> None:
-        # Look: mouse (GPU) or Q/E to turn (terminal fallback).
+        # Turn: the mouse (when it is free, i.e. mouse-look is off) or Q/E.
         self.yaw += input.mouse_dx * self.sensitivity
-        self.pitch -= input.mouse_dy * self.sensitivity
         if input.down("q"):
-            self.yaw -= 1.5 * dt
+            self.yaw -= self.turn_speed * dt
         if input.down("e"):
-            self.yaw += 1.5 * dt
-        limit = math.pi / 2 - 0.01
-        self.pitch = max(-limit, min(limit, self.pitch))
+            self.yaw += self.turn_speed * dt
 
-        # Move on the ground plane: forward/back and strafe from the current yaw.
+        # Move on the ground plane, relative to the way we're facing.
         # Right is world -X at yaw 0, matching the camera's screen-right.
         fx, fz = -math.sin(self.yaw), math.cos(self.yaw)
         rx, rz = -math.cos(self.yaw), -math.sin(self.yaw)
@@ -229,7 +259,7 @@ class Player:
         delta = ((fx * forward + rx * strafe) * step, 0.0, (fz * forward + rz * strafe) * step)
         # Hand the intended move to the controller; it slides us out of any solid.
         self.body.move(delta, scene)
-        self._refresh()
+        self._sync()
 '''
 
 _CONFIG = """\
@@ -248,13 +278,20 @@ width = __WIDTH__
 height = __HEIGHT__
 
 [player]
-# Starting position (x, y, z), field of view, move speed, mouse sensitivity,
-# and the collision radius (how close you can get to a solid object).
-start = [0.0, 1.6, -6.0]
+# Starting position (x, y, z), camera field of view, move speed, turn
+# sensitivity (mouse), and the collision radius (how close to a solid you get).
+start = [0.0, 1.0, 0.0]
 fov = 60.0
 speed = 4.0
 sensitivity = 0.0025
 radius = 0.4
+
+[camera]
+# How the camera watches the player; main.py cycles follow/orbit/fixed with C.
+# follow_offset is where the follow camera sits relative to the player; orbit_speed
+# is how fast the orbit view spins (radians/second).
+follow_offset = [0.0, 3.0, -7.0]
+orbit_speed = 0.4
 """
 
 _README = """\
@@ -270,21 +307,32 @@ python main.py
 
 | | |
 |---|---|
-| **W/A/S/D** or **arrows** | move / strafe |
-| **mouse** | look around (GPU backend) |
-| **Q / E** | turn (terminal fallback — no mouse) |
+| **W/A/S/D** or **arrows** | move / strafe the player |
+| **Q / E** or **mouse** | turn |
+| **C** | change camera (follow → orbit → fixed) |
+| **click the cube** | toggle it (GPU backend) |
 | **Esc** | quit |
 
 ## Project layout
 
-- `main.py` — entry point: loads config, builds the scene, runs the loop.
-- `game/world.py` — builds the scene (meshes + lights); loads `assets/`.
-- `game/player.py` — the FPS camera controller.
+- `main.py` — entry point: loads config, builds the scene, picks the camera, runs the loop.
+- `game/world.py` — builds the scene (meshes + lights + a clickable cube); loads `assets/`.
+- `game/player.py` — the movable avatar (a `CharacterController`).
 - `assets/` — drop `.obj` / `.glb` / `.gltf` models here (auto-loaded).
-- `config/game.toml` — title, backend, window size, player settings.
+- `config/game.toml` — title, backend, window size, player and camera settings.
 
 Switch renderer in `config/game.toml`: `backend = "vulkan"` (GPU window) or
 `"ascii"` (terminal). Run `rome backends` to list them.
+
+## Camera
+
+The player and the camera are separate: `game/player.py` moves an avatar, and
+`main.py` points a `rome.Camera` at it. Press **C** to cycle how it watches —
+follow, orbit, fixed — and notice each switch *eases* over rather than snapping.
+The full set of modes, and how to switch without a jump, is in
+**[docs/CAMERA.md](docs/CAMERA.md)**. For classic first-person free-look, uncomment
+`app.set_mouse_look(True)` in `main.py` and point a `rome.Camera.controllable` at
+the player body (note: mouse-look captures the cursor, so clicking is then off).
 
 ## Building a scene (`game/world.py`)
 
@@ -542,6 +590,77 @@ As you add your own interactions, list them here so they stay documented:
 | `space` (key_down) | toggles a HUD marker (the starter example in `main.py`) |
 """
 
+_CAMERA_DOC = """\
+# Camera
+
+A `rome.Camera` always exposes the four things every backend reads — `position`,
+`target`, `up`, `fov` — and on top of them a **mode** that recomputes them each
+frame. `App` calls `camera.update(app)` just before drawing, so follow / orbit /
+glide / controllable all reflect this frame's movement and input before anything
+is drawn. The starter (`main.py`) cycles follow → orbit → fixed with the **C** key.
+
+## Modes
+
+| Mode | What it does |
+|------|--------------|
+| `manual` | you set `position` / `target` yourself (the default — a plain `rome.Camera(...)`) |
+| `fixed` | a frozen viewpoint |
+| `controllable` | free-look you drive (mouse + WASD); free-fly, or collide via a `CharacterController` |
+| `follow` | trails a node third-person, eased |
+| `orbit` | circles a point or node — auto-spin and/or input-driven |
+| `glide` | moves along a waypoint path (orbit is the circular special case) |
+
+```python
+import rome
+
+cam = rome.Camera.fixed(position=(8, 6, -8), target=(0, 1, 0))
+cam = rome.Camera.controllable(position=(0, 1.6, -6), fov=60)      # mouse + WASD free-look
+cam = rome.Camera.controllable(body=player.body)                  #   …collide via a controller
+cam = rome.Camera.follow(player.node, offset=(0, 3, -6), stiffness=8)
+cam = rome.Camera.orbit(center=player.node, dist=6, pitch=0.5, speed=0.3)
+cam = rome.Camera.glide([(0, 2, -8), (6, 2, 0), (0, 2, 8), (-6, 2, 0)],
+                        duration=12, loop=True, look="tangent")
+
+app = rome.App(scene=scene, camera=cam)
+```
+
+`follow` / `orbit` / `fixed` take a point, a **node** (anything with `.position`),
+or a zero-argument callable — so the camera tracks a thing that is still moving.
+`glide`'s `look` is `"tangent"` (face the way you travel) or a point/node to watch.
+
+## Switching without a jump
+
+Call `to_fixed()` / `to_controllable()` / `to_follow()` / `to_orbit()` / `to_glide()`
+(or `set_mode(name, ...)`) to change mode at runtime. It never snaps:
+
+- the new mode is **seeded** from the current view (switching to `controllable`
+  keeps your current aim; to `orbit`, your current distance and angle), and
+- an optional **blend** eases from the old view to the new over `blend` seconds
+  (default 0.3) — this is what smooths a `fixed → glide` hand-off, where the path
+  need not pass through where you were.
+
+```python
+cam.to_orbit(center=player.node, dist=8, speed=0.4, blend=0.6)   # eased
+cam.to_follow(player.node, blend=0.0)                            # instant (still seeded)
+```
+
+`cam.shake(amplitude, duration)` layers a decaying jitter on top of any mode — for
+a hit, an explosion, a landing.
+
+## First-person
+
+Point a `controllable` camera at the player's collision body and turn mouse-look
+on so the cursor is captured for aiming:
+
+```python
+cam = rome.Camera.controllable(body=player.body, fov=70)
+app.set_mouse_look(True)
+```
+
+Mouse-look captures the cursor, which **disables mouse picking** (hover/click) —
+that is why the starter leaves it off and turns the player with the mouse instead.
+"""
+
 _GITIGNORE = """\
 __pycache__/
 *.py[cod]
@@ -594,6 +713,7 @@ def cmd_new(args: argparse.Namespace) -> int:
         "config/game.toml": _CONFIG,
         "assets/README.md": _ASSETS_README,
         "docs/EVENTS.md": _EVENTS_DOC,
+        "docs/CAMERA.md": _CAMERA_DOC,
         "README.md": _README,
         ".gitignore": _GITIGNORE,
     }

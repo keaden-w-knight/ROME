@@ -46,7 +46,8 @@ Babylon.js (scenes, meshes, cameras).
 ```
 python/rome/      The framework (pure Python)
   scene.py        Scene, Node, Mesh — the backend-agnostic model
-  camera.py       Free look-at camera
+  camera.py       Camera: modes (fixed/controllable/follow/orbit/glide)
+  picking.py      Mouse picking — camera ray vs node bounds
   input.py        InputState, surfaced uniformly
   app.py          App: the loop (tick/draw/run), owns the backend
   backends/       Backend interface + registry (plugin-discoverable)
@@ -67,6 +68,53 @@ scripts/          dev-shell.ps1 — the MSVC build environment
 `rome_core` holds all the logic; the C++ example and the Python extension are
 both thin shells over the same library, so nothing is reachable from one and
 not the other.
+
+## Camera
+
+A `Camera` exposes `position` / `target` / `up` / `fov` (what every backend reads)
+and a **mode** that recomputes them each frame — `App` calls `camera.update(app)`
+just before drawing, so follow/orbit/glide/controllable track this frame's motion.
+
+```python
+rome.Camera.fixed(position=(8, 6, -8), target=(0, 1, 0))      # a frozen viewpoint
+rome.Camera.controllable(position=(0, 1.6, -6), fov=60)        # mouse + WASD free-look
+rome.Camera.controllable(body=player_body)                     #   …or collide via a controller
+rome.Camera.follow(player, offset=(0, 3, -6), stiffness=8)     # eased third-person
+rome.Camera.orbit(center=player, dist=6, speed=0.3)            # circle a point/node
+rome.Camera.glide([(0,2,-8),(6,2,0),(0,2,8)], duration=12)     # Catmull-Rom path (orbit's general case)
+```
+
+| Mode | What it does |
+|------|--------------|
+| `manual` | you set `position`/`target` yourself — the default, unchanged behaviour |
+| `fixed` | a frozen viewpoint (`position` + `target`, or `position` + `look` direction) |
+| `controllable` | free-look you drive (mouse + WASD); free-fly, or `body=` a `CharacterController` to collide and slide |
+| `follow` | trails a node third-person, eased (`stiffness`), with positional + look offsets |
+| `orbit` | circles a point or node — `speed` to auto-spin, `input_control` to drag |
+| `glide` | moves along a waypoint path; `look="tangent"` or a point to watch; `loop` closes it |
+
+**Switching never snaps.** `cam.to_follow(...)` / `to_orbit(...)` / `to_fixed(...)`
+/ `to_controllable(...)` / `to_glide(...)` (or `set_mode(name, …)`) seed the new
+mode from the current view and ease in over `blend` seconds (default 0.3) — so a
+`fixed → glide` hand-off glides over instead of cutting. `cam.shake(amp, dur)`
+layers a decaying jitter on any mode.
+
+## Mouse picking
+
+Mark a node `interactive=True` (or just give it a mouse listener) and ROME casts a
+ray from the camera through the cursor each frame, firing events on the node under
+it — `mouse_enter` / `mouse_leave` / `mouse_over`, `mouse_down` / `mouse_up`, and
+`click` (down and up on the same node). The app fires them too, with `node` set
+(or `None` for empty space). GPU backend, cursor free (mouse-look off).
+
+```python
+box = scene.add(rome.Mesh.cube(), interactive=True)
+box.on("mouse_enter", lambda e: setattr(e.node, "color", (1, 1, 0.3)))
+box.on("click", lambda e: print("clicked", e.button))      # "left"/"middle"/"right"
+```
+
+`rome.pick(scene, camera, nx, ny, aspect)` runs the raycast directly, and the
+frame's `InputState` carries `mouse_x/y`, `mouse_nx/ny` and `mouse_down(button)`.
 
 ## Toolchain
 
