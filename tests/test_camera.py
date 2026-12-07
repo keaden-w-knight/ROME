@@ -12,7 +12,7 @@ import sys
 def main() -> int:
     import rome
     from rome.camera import (
-        Camera, _PITCH_LIMIT, _cross, _dir_to_yaw_pitch, _forward, _len, _norm, _sub,
+        Camera, _PITCH_LIMIT, _cross, _dir_to_yaw_pitch, _forward, _len, _mul, _norm, _sub,
     )
 
     def vclose(a, b, t=1e-4):
@@ -193,6 +193,68 @@ def main() -> int:
     assert vclose(tuple(body.position), (2, 1, 2))
     c.to_controllable(position=(5, 1, 5), body=body, blend=0.0)  # explicit places both
     assert vclose(tuple(body.position), (5, 1, 5)) and vclose(c._p["pos"], (5, 1, 5))
+
+    # --- plane: frame a rectangle, pan it with the cursor ----------------------
+    class Pointer:
+        def __init__(self, nx, ny):
+            self.mouse_nx, self.mouse_ny = nx, ny
+
+    import math as _m
+
+    def dot(a, b):
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+    # default plane: centre origin, faces -z, size 10x6, zoom 2 -> visible 5x3
+    c = rome.Camera.plane(size=(10, 6), zoom=2.0, fov=50.0)
+    dist = (3.0 / 2.0) / _m.tan(_m.radians(50.0) / 2.0)
+    # cursor centred -> screen centred on the plane, camera straight out along +normal
+    c.update(dt=0.0, input=Pointer(0.5, 0.5))
+    assert vclose(c.target, (0, 0, 0)) and vclose(c.position, (0, 0, -dist), 1e-4)
+    assert vclose(c.up, (0, 1, 0))
+    # cursor bottom-right -> screen pans screen-right (world -x) and down (world -y)
+    c.update(dt=0.0, input=Pointer(1.0, 1.0))
+    assert c.target[0] < 0 and c.target[1] < 0, c.target
+    assert vclose(c.target, (-2.5, -1.5, 0))  # full travel = (size-visible)/2 each axis
+    assert vclose(_sub(c.position, c.target), _mul((0, 0, -1), dist), 1e-4)  # still head-on
+    # cursor top -> screen pans up
+    c.update(dt=0.0, input=Pointer(0.5, 0.0))
+    assert c.target[1] > 0 and vclose(c.target, (0, 1.5, 0))
+    # the pan is clamped to the plane: never past half the spare size
+    c.update(dt=0.0, input=Pointer(2.0, -1.0))  # cursor outside the viewport, clamped
+    assert abs(c.target[0]) <= 2.5 + 1e-9 and abs(c.target[1]) <= 1.5 + 1e-9
+    # no pointer holds the last position instead of snapping back to centre
+    held = c.target
+    c.update(dt=0.0, input=FakeInput())  # has no mouse_nx -> hold
+    assert vclose(c.target, held)
+
+    # zoom = 1 shows the whole plane: no room to pan, cursor is ignored
+    c = rome.Camera.plane(size=(10, 6), zoom=1.0)
+    c.update(dt=0.0, input=Pointer(1.0, 1.0))
+    assert vclose(c.target, (0, 0, 0))
+
+    # stiffness eases the pan in rather than snapping
+    c = rome.Camera.plane(size=(10, 6), zoom=2.0, stiffness=5.0)
+    c.update(dt=0.05, input=Pointer(1.0, 0.5))  # ask for full-right pan
+    assert 0 < c.target[0] * -1 < 2.5  # moved toward -x (screen-right) but not all the way
+    for _ in range(300):
+        c.update(dt=0.05, input=Pointer(1.0, 0.5))
+    assert vclose(c.target, (-2.5, 0, 0), 1e-2)  # settles at the clamped edge
+
+    # orientable: a tilted plane keeps camera head-on, basis orthonormal
+    c = rome.Camera.plane(center=(1, 2, 3), size=(8, 8), normal=(1, 1, 0), up=(0, 1, 0), zoom=2)
+    c.update(dt=0.0, input=Pointer(0.5, 0.5))
+    n = _norm((1, 1, 0))
+    assert vclose(c.target, (1, 2, 3))  # centred cursor -> plane centre
+    to_eye = _norm(_sub(c.position, c.target))
+    assert vclose(to_eye, n, 1e-4)  # camera sits out along the plane normal
+    assert abs(dot(c.up, n)) < 1e-6  # up lies in the plane
+
+    # switching into plane is a mode change like any other
+    c = rome.Camera.fixed(position=(0, 0, -5), target=(0, 0, 0))
+    c.to_plane(size=(10, 6), blend=0.0)
+    assert c.mode == "plane"
+    c.set_mode("plane", size=(4, 4), zoom=2, blend=0.0)
+    assert c.mode == "plane"
 
     # --- App wiring: draw() advances the camera's mode -------------------------
     app = rome.App(backend="ascii")

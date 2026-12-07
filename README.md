@@ -82,6 +82,7 @@ rome.Camera.controllable(body=player_body)                     #   …or collide
 rome.Camera.follow(player, offset=(0, 3, -6), stiffness=8)     # eased third-person
 rome.Camera.orbit(center=player, dist=6, speed=0.3)            # circle a point/node
 rome.Camera.glide([(0,2,-8),(6,2,0),(0,2,8)], duration=12)     # Catmull-Rom path (orbit's general case)
+rome.Camera.plane(center=(0,1,0), size=(16,9), zoom=2)         # pan a framed rectangle with the cursor
 ```
 
 | Mode | What it does |
@@ -92,9 +93,10 @@ rome.Camera.glide([(0,2,-8),(6,2,0),(0,2,8)], duration=12)     # Catmull-Rom pat
 | `follow` | trails a node third-person, eased (`stiffness`), with positional + look offsets |
 | `orbit` | circles a point or node — `speed` to auto-spin, `input_control` to drag |
 | `glide` | moves along a waypoint path; `look="tangent"` or a point to watch; `loop` closes it |
+| `plane` | frames an orientable rectangle and pans it with the cursor — `zoom` sets how much shows, the pan clamps to the edges (a map, a board, a photo to scan) |
 
 **Switching never snaps.** `cam.to_follow(...)` / `to_orbit(...)` / `to_fixed(...)`
-/ `to_controllable(...)` / `to_glide(...)` (or `set_mode(name, …)`) seed the new
+/ `to_controllable(...)` / `to_glide(...)` / `to_plane(...)` (or `set_mode(name, …)`) seed the new
 mode from the current view and ease in over `blend` seconds (default 0.3) — so a
 `fixed → glide` hand-off glides over instead of cutting. `cam.shake(amp, dur)`
 layers a decaying jitter on any mode.

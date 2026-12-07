@@ -10,12 +10,13 @@ of those it has a *mode* that decides how they change over time:
     follow        trails a moving object, third-person
     orbit         circles a point or object
     glide         moves along a waypoint path (orbit is the circular special case)
+    plane         frames an orientable rectangle, panning across it with the cursor
 
 Each frame ``App`` calls ``camera.update(app)`` just before drawing, which recom-
 putes ``position``/``target`` for the current mode from ``app.dt`` and ``app.input``.
 
 Switch mode at runtime with ``to_fixed()`` / ``to_controllable()`` / ``to_follow()``
-/ ``to_orbit()`` / ``to_glide()`` (or ``set_mode``). **A switch never snaps**: the
+/ ``to_orbit()`` / ``to_glide()`` / ``to_plane()`` (or ``set_mode``). **A switch never snaps**: the
 new mode is seeded from the current view, and eased in over ``blend`` seconds, so
 e.g. ``fixed → glide`` glides over from wherever you were looking.
 
@@ -227,6 +228,27 @@ class Camera:
         cam.update(dt=0.0)
         return cam
 
+    @classmethod
+    def plane(cls, center=(0.0, 0.0, 0.0), *, size: tuple[float, float] = (10.0, 6.0),
+              normal: Vec3 = (0.0, 0.0, -1.0), up: Vec3 = (0.0, 1.0, 0.0), zoom: float = 2.0,
+              stiffness: float = 0.0, fov: float = 50.0) -> "Camera":
+        """Look head-on at an orientable rectangle (``size`` = width × height in world
+        units, at ``center``, facing ``normal`` with in-plane ``up``) and pan across
+        it following the cursor. ``zoom`` sets how much is on screen — the visible
+        rectangle is ``size / zoom``, so ``zoom=1`` shows the whole plane (no room to
+        pan) and larger zooms show less and pan more. The cursor's position in the
+        viewport maps to where the visible rectangle sits in the plane, **clamped to
+        the plane's edges** — centre the cursor to centre the view, push it to a corner
+        to pan there. ``stiffness`` eases the pan (0 = snap straight to the cursor).
+        For a 1:1 map give the plane your viewport's aspect (``width / height``);
+        otherwise the vertical extent is framed and the horizontal follows aspect.
+        Think a map, a board, a photo you scan with the mouse."""
+        cam = cls(up=up, fov=fov)
+        cam.to_plane(center=center, size=size, normal=normal, up=up, zoom=zoom,
+                     stiffness=stiffness, blend=0.0)
+        cam.update(dt=0.0)
+        return cam
+
     # --- mode switches (no jump: seed from the current view, then blend) -------
 
     def set_mode(self, mode: str, *, blend: float | None = None, **params) -> "Camera":
@@ -333,6 +355,18 @@ class Camera:
                    "look": look, "smooth": smooth, "u": u}
         return self
 
+    def to_plane(self, *, center=(0.0, 0.0, 0.0), size: tuple[float, float] = (10.0, 6.0),
+                 normal: Vec3 = (0.0, 0.0, -1.0), up: Vec3 = (0.0, 1.0, 0.0), zoom: float = 2.0,
+                 stiffness: float = 0.0, blend: float | None = None) -> "Camera":
+        """Frame an orientable rectangle and pan it with the cursor. The pan starts
+        centred and eases to the cursor; ``blend`` smooths the hand-off from the mode
+        you were in. See ``Camera.plane`` for the parameters."""
+        self._begin("plane", blend)
+        self._p = {"center": center, "size": (float(size[0]), float(size[1])),
+                   "normal": tuple(normal), "up": tuple(up), "zoom": max(1e-3, zoom),
+                   "stiffness": stiffness, "ox": 0.0, "oy": 0.0, "last": (0.5, 0.5)}
+        return self
+
     # --- screen shake (additive, any mode) ------------------------------------
 
     def shake(self, amplitude: float = 0.3, duration: float = 0.4) -> "Camera":
@@ -418,6 +452,8 @@ class Camera:
             return self._update_orbit(dt, input)
         if m == "glide":
             return self._update_glide(dt)
+        if m == "plane":
+            return self._update_plane(dt, input)
         return self.position, self.target
 
     def _update_controllable(self, dt: float, input, scene) -> tuple[Vec3, Vec3]:
@@ -497,6 +533,43 @@ class Camera:
         else:
             target = _resolve_point(look)
         return pos, target
+
+    def _update_plane(self, dt: float, input) -> tuple[Vec3, Vec3]:
+        p = self._p
+        w, h = p["size"]
+        zoom = p["zoom"]
+        vw, vh = w / zoom, h / zoom          # the visible rectangle ("the screen")
+        travel_x = max(0.0, w - vw)          # how far its centre may slide, each axis
+        travel_y = max(0.0, h - vh)
+
+        # Where the cursor is in the viewport (0..1, top-left). No pointer (terminal,
+        # or mouse-look) holds the last position rather than snapping to the centre.
+        mx, my = p["last"]
+        if input is not None:
+            nx = getattr(input, "mouse_nx", None)
+            ny = getattr(input, "mouse_ny", None)
+            if nx is not None and ny is not None:
+                mx = min(1.0, max(0.0, nx))
+                my = min(1.0, max(0.0, ny))
+                p["last"] = (mx, my)
+
+        # Map the cursor to the screen centre's offset within the plane, already
+        # clamped to the edges because mx,my are in [0,1]. my=0 (top) -> +up.
+        des_ox = (mx - 0.5) * travel_x
+        des_oy = (0.5 - my) * travel_y
+        f = _ease_factor(p["stiffness"], dt)
+        p["ox"] += (des_ox - p["ox"]) * f
+        p["oy"] += (des_oy - p["oy"]) * f
+
+        centre = _resolve_point(p["center"])
+        normal = _norm(p["normal"])
+        right = _norm(_cross(p["up"], normal))      # screen-right in the plane
+        up = _norm(_cross(normal, right))           # re-orthogonalised in-plane up
+        screen_centre = _add(centre, _add(_mul(right, p["ox"]), _mul(up, p["oy"])))
+
+        dist = (vh / 2.0) / math.tan(math.radians(self.fov) / 2.0)
+        self.up = up
+        return _add(screen_centre, _mul(normal, dist)), screen_centre
 
     # --- path maths (Catmull-Rom or linear through the waypoints) --------------
 

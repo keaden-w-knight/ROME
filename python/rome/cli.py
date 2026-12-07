@@ -635,6 +635,7 @@ is drawn. The starter (`main.py`) cycles follow → orbit → first-person with 
 | `follow` | trails a node third-person, eased |
 | `orbit` | circles a point or node — auto-spin and/or input-driven |
 | `glide` | moves along a waypoint path (orbit is the circular special case) |
+| `plane` | frames an orientable rectangle and pans it with the cursor |
 
 ```python
 import rome
@@ -646,6 +647,7 @@ cam = rome.Camera.follow(player.node, offset=(0, 3, -6), stiffness=8)
 cam = rome.Camera.orbit(center=player.node, dist=6, pitch=0.5, speed=0.3)
 cam = rome.Camera.glide([(0, 2, -8), (6, 2, 0), (0, 2, 8), (-6, 2, 0)],
                         duration=12, loop=True, look="tangent")
+cam = rome.Camera.plane(center=(0, 1, 0), size=(16, 9), zoom=2)    # scan a rectangle with the mouse
 
 app = rome.App(scene=scene, camera=cam)
 ```
@@ -672,6 +674,27 @@ cam.to_follow(player.node, blend=0.0)                            # instant (stil
 
 `cam.shake(amplitude, duration)` layers a decaying jitter on top of any mode — for
 a hit, an explosion, a landing.
+
+## The plane mode: scan a rectangle with the cursor
+
+`Camera.plane` frames an **orientable rectangle** head-on and pans across it as you
+move the mouse — a map, a board, a photo, an inspection view. You give the plane a
+`center`, a `size` (width × height in world units), a `normal` it faces and an
+in-plane `up`; `zoom` sets how much is on screen.
+
+```python
+cam = rome.Camera.plane(center=(0, 1, 0), size=(16, 9), normal=(0, 0, -1),
+                        up=(0, 1, 0), zoom=2.0, stiffness=8.0)
+```
+
+The visible rectangle (the "screen") is `size / zoom`, so `zoom=1` shows the whole
+plane with no room to pan and larger zooms show less and pan further. The cursor's
+spot in the viewport maps to where that screen sits in the plane — centre the cursor
+to centre the view, push it into a corner to pan there — **clamped to the plane's
+edges**, so the view never slides off the rectangle. `stiffness` eases the pan
+(`0` snaps straight to the cursor). For a 1:1 map make the plane your viewport's
+aspect (`width / height`); otherwise the vertical extent is framed and the
+horizontal follows the aspect. With no pointer (a terminal) it holds where it was.
 
 ## Moving relative to the camera
 
