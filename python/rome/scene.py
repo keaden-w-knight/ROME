@@ -70,7 +70,8 @@ class Node:
     name: str | None = None
     visible: bool = True  # False hides the node from drawing (it still collides)
     collision: bool = False  # opt in to collision tests (fires events)
-    collision_shape: str = "aabb"  # "aabb" | "sphere"
+    collision_shape: str = "aabb"  # "aabb" | "sphere" (also the mouse-pick shape)
+    interactive: bool = False  # opt in to mouse picking (hover/click events)
     layers: Any = (0,)  # only nodes sharing a layer are tested (see rome.physics)
     # Physics response (see rome.physics). A solid node is pushed apart from other
     # solids and exchanges momentum; a static body is solid but immovable (infinite
@@ -200,6 +201,7 @@ class Scene:
         visible: bool = True,
         collision: bool = False,
         collision_shape: str = "aabb",
+        interactive: bool = False,
         layers: Any = (0,),
         solid: bool = False,
         static_body: bool = False,
@@ -212,7 +214,8 @@ class Scene:
     ) -> Node:
         node = Node(
             mesh=mesh, position=position, rotation=rotation, scale=scale, color=color, name=name,
-            visible=visible, collision=collision, collision_shape=collision_shape, layers=layers,
+            visible=visible, collision=collision, collision_shape=collision_shape,
+            interactive=interactive, layers=layers,
             solid=solid, static_body=static_body, velocity=velocity,
             angular_velocity=angular_velocity, mass=mass, restitution=restitution,
             friction=friction, angular_damping=angular_damping,

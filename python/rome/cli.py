@@ -482,6 +482,9 @@ Remove a listener with `app.events.off("update", fn)`.
 | `mouse_move` | the mouse moved (GPU backend)   | `dx`, `dy`       |
 | `quit`       | the app is closing              | —                |
 
+The app also fires the mouse interaction events (`mouse_down`/`mouse_up`/`click`
+and `mouse_enter`/`mouse_leave`/`mouse_over`) — see **Mouse interaction** below.
+
 Every event also carries `app` (reach the scene / camera / hud) and `input` (the
 current `InputState`). Key names: lowercase letters, `escape`, `space`, `enter`;
 arrow keys report as `w`/`a`/`s`/`d`.
@@ -498,6 +501,37 @@ once per frame the state changes (see the Collision section of the README):
 
 `node` is the node the listener is on, `other` is the collider, and `others` is
 every node it overlaps this frame. Same lambda / optional-`this` shape as above.
+
+## Mouse interaction (hover / click)
+
+GPU backend, when the cursor is free (not captured for mouse-look). Mark a node
+`interactive=True` (or just give it one of these listeners) and ROME casts a ray
+from the camera through the cursor each frame, firing on the node under it. The
+app fires the same button/hover events too, with `node` set (or `None` for empty
+space), for a single global handler.
+
+| Type          | Fired when                              | Fields                 |
+|---------------|-----------------------------------------|------------------------|
+| `mouse_enter` | the cursor moves onto a node            | `node`, `x`, `y`       |
+| `mouse_leave` | the cursor moves off a node             | `node`, `x`, `y`       |
+| `mouse_over`  | every frame the cursor is over a node   | `node`, `x`, `y`       |
+| `mouse_down`  | a button goes down over a node          | `node`, `button`       |
+| `mouse_up`    | a button is released over a node        | `node`, `button`       |
+| `click`       | down and up on the *same* node          | `node`, `button`       |
+
+`button` is `"left"` / `"middle"` / `"right"`; `x`/`y` is the cursor in pixels.
+
+```python
+box = scene.add(rome.Mesh.cube(), interactive=True)
+box.on("mouse_enter", lambda e: setattr(e.node, "color", (1, 1, 0.3)))
+box.on("mouse_leave", lambda e: setattr(e.node, "color", (0.6, 0.6, 0.6)))
+box.on("click", lambda e: print("clicked", e.button))
+app.on("mouse_down", lambda e: None if e.node else print("clicked empty space"))
+```
+
+Also on the frame's `InputState`: `input.mouse_x/-y` (pixels), `input.mouse_nx/-ny`
+(0..1, `None` with no pointer), `input.mouse_down("left")`, `input.mouse_clicked(...)`.
+`rome.pick(scene, camera, nx, ny, aspect)` exposes the raycast directly.
 
 ## Your game's events
 

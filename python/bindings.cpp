@@ -246,6 +246,20 @@ NB_MODULE(_rome, m) {
                 return nb::make_tuple(d.first, d.second);
             },
             "Mouse motion (dx, dy) since the last call, then reset.")
+        .def(
+            "mouse_position",
+            [](const rome::App& self) {
+                const auto p = self.mouse_position();
+                return nb::make_tuple(std::get<0>(p), std::get<1>(p), std::get<2>(p),
+                                      std::get<3>(p));
+            },
+            "Cursor position (x, y, nx, ny): logical pixels and normalised 0..1.")
+        .def("mouse_buttons_held", &rome::App::mouse_buttons_held,
+             "Mouse buttons currently held (\"left\"/\"middle\"/\"right\").")
+        .def("take_mouse_buttons_pressed", &rome::App::take_mouse_buttons_pressed,
+             "Buttons pressed since the last call, then cleared (press edges).")
+        .def("take_mouse_buttons_released", &rome::App::take_mouse_buttons_released,
+             "Buttons released since the last call, then cleared (release edges).")
 
         .def("close", &rome::App::close, "Ask the loop to stop after this frame.")
 

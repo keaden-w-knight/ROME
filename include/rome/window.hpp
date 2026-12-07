@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <string>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -71,6 +72,17 @@ public:
     /// Accumulated mouse motion (dx, dy) since the previous call, then reset.
     std::pair<float, float> take_mouse_delta();
 
+    /// The cursor's absolute position: (x, y) in logical window coordinates, plus
+    /// (nx, ny) normalised to 0..1 across the window (top-left origin) for picking.
+    [[nodiscard]] std::tuple<float, float, float, float> mouse_position() const;
+
+    /// Mouse buttons currently held ("left" / "middle" / "right").
+    [[nodiscard]] std::vector<std::string> mouse_buttons_held() const;
+
+    /// Buttons pressed / released since the previous call, then cleared (edges).
+    std::vector<std::string> take_mouse_buttons_pressed();
+    std::vector<std::string> take_mouse_buttons_released();
+
     [[nodiscard]] SDL_Window* handle() const {
         return window_;
     }
@@ -83,6 +95,11 @@ private:
     std::vector<std::string> pressed_keys_;
     float mouse_dx_ = 0.0F;
     float mouse_dy_ = 0.0F;
+    float mouse_x_ = 0.0F;
+    float mouse_y_ = 0.0F;
+    std::unordered_set<std::string> held_buttons_;
+    std::vector<std::string> pressed_buttons_;
+    std::vector<std::string> released_buttons_;
 };
 
 }  // namespace rome

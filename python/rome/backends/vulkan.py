@@ -24,6 +24,7 @@ class VulkanBackend(Backend):
         self._app = None
         self._cache: dict[int, int] = {}  # id(framework Mesh) -> native handle
         self._running = True
+        self._mouse_look = False  # cursor captured for look? then no absolute pointer
 
     def open(self, config: BackendConfig) -> None:
         native = _load_native()
@@ -51,7 +52,21 @@ class VulkanBackend(Backend):
         held = frozenset(self._app.keys_held())
         pressed = frozenset(self._app.take_pressed_keys())
         dx, dy = self._app.mouse_delta()
-        return InputState(held=held, pressed=pressed, mouse_dx=dx, mouse_dy=dy)
+        buttons = frozenset(self._app.mouse_buttons_held())
+        mpressed = frozenset(self._app.take_mouse_buttons_pressed())
+        mreleased = frozenset(self._app.take_mouse_buttons_released())
+        # While mouse-look has the cursor captured there is no meaningful absolute
+        # position, so leave the pointer fields at their "no pointer" defaults.
+        if self._mouse_look:
+            return InputState(held=held, pressed=pressed, mouse_dx=dx, mouse_dy=dy,
+                              mouse_buttons=buttons, mouse_pressed=mpressed, mouse_released=mreleased)
+        x, y, nx, ny = self._app.mouse_position()
+        return InputState(held=held, pressed=pressed, mouse_dx=dx, mouse_dy=dy,
+                          mouse_x=x, mouse_y=y, mouse_nx=nx, mouse_ny=ny,
+                          mouse_buttons=buttons, mouse_pressed=mpressed, mouse_released=mreleased)
+
+    def framebuffer_size(self):
+        return tuple(self._app.size) if self._app is not None else None
 
     def _hud_items(self, hud) -> list:
         if hud is None:
@@ -107,6 +122,7 @@ class VulkanBackend(Backend):
             self._app.set_title(text)
 
     def set_mouse_look(self, enabled: bool) -> None:
+        self._mouse_look = enabled
         if self._app is not None:
             self._app.set_mouse_look(enabled)
 

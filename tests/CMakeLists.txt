@@ -15,4 +15,10 @@ if(ROME_BUILD_PYTHON AND Python_EXECUTABLE)
              COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_camera.py")
     set_tests_properties(python_camera PROPERTIES
         ENVIRONMENT "PYTHONPATH=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+
+    # Pure-Python; builds no window. Covers mouse picking and hover/click dispatch.
+    add_test(NAME python_picking
+             COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_picking.py")
+    set_tests_properties(python_picking PROPERTIES
+        ENVIRONMENT "PYTHONPATH=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 endif()

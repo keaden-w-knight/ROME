@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -89,6 +90,22 @@ public:
     /// Mouse motion (dx, dy) since the previous call, then reset.
     std::pair<float, float> mouse_delta() {
         return window_.take_mouse_delta();
+    }
+
+    /// Cursor position: (x, y) logical, plus (nx, ny) normalised 0..1, for picking.
+    [[nodiscard]] std::tuple<float, float, float, float> mouse_position() const {
+        return window_.mouse_position();
+    }
+
+    /// Mouse buttons held, and the press / release edges since the previous call.
+    [[nodiscard]] std::vector<std::string> mouse_buttons_held() const {
+        return window_.mouse_buttons_held();
+    }
+    std::vector<std::string> take_mouse_buttons_pressed() {
+        return window_.take_mouse_buttons_pressed();
+    }
+    std::vector<std::string> take_mouse_buttons_released() {
+        return window_.take_mouse_buttons_released();
     }
 
     void close() {

@@ -59,6 +59,11 @@ class Backend(ABC):
         Optional: backends that cannot render off-screen raise."""
         raise NotImplementedError(f"the {self.name} backend has no off-screen render")
 
+    def framebuffer_size(self):
+        """The drawable size in pixels as ``(width, height)``, for aspect-correct
+        picking. Optional; ``None`` means unknown (mouse picking is then skipped)."""
+        return None
+
     def set_title(self, text: str) -> None:
         """Set the window/terminal title (e.g. an FPS readout). Optional; the
         default does nothing."""

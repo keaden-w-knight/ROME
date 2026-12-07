@@ -44,6 +44,20 @@ std::string key_name(SDL_Scancode sc) {
     return "";
 }
 
+/// Maps an SDL mouse button index to the framework's name, or "" to ignore it.
+std::string button_name(Uint8 button) {
+    switch (button) {
+        case SDL_BUTTON_LEFT:
+            return "left";
+        case SDL_BUTTON_MIDDLE:
+            return "middle";
+        case SDL_BUTTON_RIGHT:
+            return "right";
+        default:
+            return "";
+    }
+}
+
 }  // namespace
 
 Window::Window(const WindowConfig& config) {
@@ -84,7 +98,12 @@ Window::Window(Window&& other) noexcept
       held_keys_(std::move(other.held_keys_)),
       pressed_keys_(std::move(other.pressed_keys_)),
       mouse_dx_(other.mouse_dx_),
-      mouse_dy_(other.mouse_dy_) {}
+      mouse_dy_(other.mouse_dy_),
+      mouse_x_(other.mouse_x_),
+      mouse_y_(other.mouse_y_),
+      held_buttons_(std::move(other.held_buttons_)),
+      pressed_buttons_(std::move(other.pressed_buttons_)),
+      released_buttons_(std::move(other.released_buttons_)) {}
 
 Window& Window::operator=(Window&& other) noexcept {
     if (this != &other) {
@@ -99,6 +118,11 @@ Window& Window::operator=(Window&& other) noexcept {
         pressed_keys_ = std::move(other.pressed_keys_);
         mouse_dx_ = other.mouse_dx_;
         mouse_dy_ = other.mouse_dy_;
+        mouse_x_ = other.mouse_x_;
+        mouse_y_ = other.mouse_y_;
+        held_buttons_ = std::move(other.held_buttons_);
+        pressed_buttons_ = std::move(other.pressed_buttons_);
+        released_buttons_ = std::move(other.released_buttons_);
     }
     return *this;
 }
@@ -150,7 +174,31 @@ bool Window::pump_events() {
             case SDL_EVENT_MOUSE_MOTION:
                 mouse_dx_ += event.motion.xrel;
                 mouse_dy_ += event.motion.yrel;
+                mouse_x_ = event.motion.x;
+                mouse_y_ = event.motion.y;
                 break;
+
+            case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+                mouse_x_ = event.button.x;
+                mouse_y_ = event.button.y;
+                const std::string name = button_name(event.button.button);
+                if (!name.empty()) {
+                    held_buttons_.insert(name);
+                    pressed_buttons_.push_back(name);
+                }
+                break;
+            }
+
+            case SDL_EVENT_MOUSE_BUTTON_UP: {
+                mouse_x_ = event.button.x;
+                mouse_y_ = event.button.y;
+                const std::string name = button_name(event.button.button);
+                if (!name.empty()) {
+                    held_buttons_.erase(name);
+                    released_buttons_.push_back(name);
+                }
+                break;
+            }
 
             default:
                 break;
@@ -201,6 +249,31 @@ std::pair<float, float> Window::take_mouse_delta() {
     mouse_dx_ = 0.0F;
     mouse_dy_ = 0.0F;
     return delta;
+}
+
+std::tuple<float, float, float, float> Window::mouse_position() const {
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(window_, &width, &height);  // logical coords, matching motion
+    const float nx = width > 0 ? mouse_x_ / static_cast<float>(width) : 0.0F;
+    const float ny = height > 0 ? mouse_y_ / static_cast<float>(height) : 0.0F;
+    return {mouse_x_, mouse_y_, nx, ny};
+}
+
+std::vector<std::string> Window::mouse_buttons_held() const {
+    return std::vector<std::string>(held_buttons_.begin(), held_buttons_.end());
+}
+
+std::vector<std::string> Window::take_mouse_buttons_pressed() {
+    std::vector<std::string> out = std::move(pressed_buttons_);
+    pressed_buttons_.clear();
+    return out;
+}
+
+std::vector<std::string> Window::take_mouse_buttons_released() {
+    std::vector<std::string> out = std::move(released_buttons_);
+    released_buttons_.clear();
+    return out;
 }
 
 }  // namespace rome

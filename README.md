@@ -184,5 +184,6 @@ the library described at the top.
 - [ ] Depth buffer and depth testing
 - [ ] Mesh primitives (cube, sphere, plane, grid) and glTF loading
 - [ ] Materials and basic PBR lighting
-- [ ] Input events surfaced to Python (keyboard, mouse, gamepad)
+- [x] Input events surfaced to Python (keyboard + mouse; gamepad still to come)
+- [x] Mouse picking: hover / click / mouse_down / mouse_up events on nodes
 - [ ] Offscreen rendering to a numpy array, for notebooks and tests

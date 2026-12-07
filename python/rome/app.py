@@ -53,6 +53,11 @@ class App:
         self._last = time.perf_counter()
         self.dt = 0.0
         self._closed = False
+        # Mouse-picking state: the node under the cursor last frame, the node each
+        # button was pressed on (for click detection), and a per-mesh bounds cache.
+        self._hover = None
+        self._press_node: dict = {}
+        self._pick_cache: dict = {}
 
     @property
     def running(self) -> bool:
@@ -89,6 +94,7 @@ class App:
         self._last = now
         self.input = self._backend.poll_input()
         self._dispatch_events()
+        self._dispatch_mouse()  # hover / click events on interactive nodes
         self.physics.step(self.scene, self)  # fire collision / collision_exit events
         return self.running
 
@@ -104,6 +110,51 @@ class App:
                 Event("mouse_move", app=self, input=inp, dx=inp.mouse_dx, dy=inp.mouse_dy)
             )
         self.events.emit(Event("update", app=self, input=inp, dt=self.dt))
+
+    def _emit_mouse(self, type_: str, node, inp, button: str | None = None) -> None:
+        """Fire a mouse interaction event on ``node`` (if any) and on the app."""
+        ev = Event(type_, app=self, input=inp, node=node, button=button,
+                   x=inp.mouse_x, y=inp.mouse_y)
+        if node is not None:
+            node.events.emit(ev)
+        self.events.emit(ev)
+
+    def _dispatch_mouse(self) -> None:
+        """Pick the node under the cursor and fire hover (enter/leave/over) and
+        button (down/up/click) events. A no-op without a pointer — the terminal, or
+        while mouse-look has the cursor captured — except to end a stale hover."""
+        from .picking import pick
+
+        inp = self.input
+        if inp.mouse_nx is None:
+            if self._hover is not None:
+                self._emit_mouse("mouse_leave", self._hover, inp)
+                self._hover = None
+            return
+        size = self._backend.framebuffer_size()
+        if not size or size[0] <= 0 or size[1] <= 0:
+            return
+        aspect = size[0] / size[1]
+        node, _t = pick(self.scene, self.camera, inp.mouse_nx, inp.mouse_ny, aspect,
+                        self._pick_cache)
+
+        if node is not self._hover:
+            if self._hover is not None:
+                self._emit_mouse("mouse_leave", self._hover, inp)
+            if node is not None:
+                self._emit_mouse("mouse_enter", node, inp)
+            self._hover = node
+        if node is not None:
+            self._emit_mouse("mouse_over", node, inp)
+
+        for b in inp.mouse_pressed:
+            self._press_node[b] = node
+            self._emit_mouse("mouse_down", node, inp, button=b)
+        for b in inp.mouse_released:
+            self._emit_mouse("mouse_up", node, inp, button=b)
+            if node is not None and self._press_node.get(b) is node:
+                self._emit_mouse("click", node, inp, button=b)
+            self._press_node.pop(b, None)
 
     def draw(self) -> None:
         """Render the current scene from the current camera. The camera's mode is

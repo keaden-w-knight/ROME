@@ -31,6 +31,7 @@ from .events import Event, Events
 from .image import save_png
 from .input import InputState
 from .physics import CharacterController, CollisionSystem
+from .picking import pick, ray_from_camera
 from .scene import Hud, Light, Mesh, Node, Scene
 
 try:  # version comes from installed package metadata when available
@@ -56,6 +57,8 @@ __all__ = [
     "Event",
     "CharacterController",
     "CollisionSystem",
+    "pick",
+    "ray_from_camera",
     "save_png",
     "available_backends",
     "create_backend",

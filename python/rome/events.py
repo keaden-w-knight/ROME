@@ -14,6 +14,22 @@ Built-in event types (the list the scaffolding's docs/EVENTS.md tracks):
 | ``mouse_move``| the mouse moved (GPU backend)      | ``dx``, ``dy``             |
 | ``quit``      | the app is closing                 | —                          |
 
+**Mouse interaction** (GPU backend; fired on a hovered *node*, and on the app).
+A node takes part when it is ``interactive=True`` or has one of these listeners:
+
+| Type            | Fired when                               | Fields                   |
+|-----------------|------------------------------------------|--------------------------|
+| ``mouse_enter`` | the cursor moves onto a node (hover on)   | ``node``, ``x``, ``y``   |
+| ``mouse_leave`` | the cursor moves off a node (hover off)   | ``node``, ``x``, ``y``   |
+| ``mouse_over``  | every frame the cursor is over a node     | ``node``, ``x``, ``y``   |
+| ``mouse_down``  | a button goes down over a node            | ``node``, ``button``     |
+| ``mouse_up``    | a button is released over a node          | ``node``, ``button``     |
+| ``click``       | down and up on the *same* node            | ``node``, ``button``     |
+
+``x``/``y`` are the cursor's pixel position; ``button`` is ``"left"`` / ``"middle"``
+/ ``"right"``. The app fires the same five button/hover events too (with ``node``
+set, or ``None`` for empty space), so a single global listener can handle them.
+
 Every event also carries ``app`` (so a listener can reach the scene, camera, HUD)
 and ``input`` (the current InputState).
 """
@@ -24,7 +40,13 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 #: the event types the engine fires (kept in sync with docs/EVENTS.md)
-EVENT_TYPES = ("update", "key_down", "key_up", "mouse_move", "quit")
+EVENT_TYPES = (
+    "update", "key_down", "key_up", "mouse_move", "quit",
+    "mouse_enter", "mouse_leave", "mouse_over", "mouse_down", "mouse_up", "click",
+)
+
+#: the subset fired on a node (and on the app) from pointer picking
+MOUSE_NODE_EVENTS = ("mouse_enter", "mouse_leave", "mouse_over", "mouse_down", "mouse_up", "click")
 
 
 @dataclass
@@ -41,6 +63,10 @@ class Event:
     node: Any = None
     other: Any = None
     others: Any = ()
+    # Mouse interaction events: which button, and the cursor's pixel position.
+    button: str | None = None
+    x: float = 0.0
+    y: float = 0.0
 
 
 Listener = Callable[..., None]
@@ -74,6 +100,11 @@ class Events:
             return decorator
         self._listeners.setdefault(event_type, []).append((callback, this))
         return callback
+
+    def handles(self, *event_types: str) -> bool:
+        """True if any listener is registered for one of ``event_types`` — used to
+        decide whether a node should take part in pointer picking."""
+        return any(self._listeners.get(t) for t in event_types)
 
     def off(self, event_type: str, callback: Listener) -> None:
         listeners = self._listeners.get(event_type)
